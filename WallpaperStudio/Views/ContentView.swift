@@ -177,13 +177,6 @@ struct ContentView: View {
             }
 
             Spacer()
-
-            Button(action: onImport) {
-                Label("Add", systemImage: "plus")
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.regular)
-            .help("Import Video Wallpaper")
         }
     }
 

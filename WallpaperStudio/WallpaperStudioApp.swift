@@ -115,6 +115,16 @@ struct WallpaperStudioApp: App {
                             for: displayID
                         )
                 },
+                onScalingModeChange: {
+                    wallpaperID,
+                    mode in
+
+                    appDelegate
+                        .setScalingMode(
+                            mode,
+                            for: wallpaperID
+                        )
+                },
                 thumbnailURL: {
                     wallpaperID in
 
