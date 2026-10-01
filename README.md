@@ -4,13 +4,13 @@ Wallpaper Studio is an open-source native dynamic wallpaper engine for macOS, bu
 
 The goal is a small, maintainable macOS-native engine for animated wallpapers with reliable multi-display behavior, local-first storage, and a path toward additional renderer types later.
 
-> **Status:** The local-video engine is now in the Phase 2 multi-display gate. The app can import playable local videos, copy them into managed Application Support storage, persist a local library and per-display assignments, restore known displays after relaunch/reconnect, and manage wallpapers from a native library UI. The physical two-monitor reliability/profile gate still needs to be run on macOS hardware before this phase should be considered complete.
+> **Status:** The local-video engine is now in the Phase 2 multi-display gate. The app can import playable local videos, copy them into managed Application Support storage, persist a local library and per-display assignments, restore known displays after relaunch/reconnect, and manage wallpapers from a native searchable library with video thumbnails and a contextual inspector. The physical two-monitor reliability/profile gate still needs to be run on macOS hardware before this phase should be considered complete.
 
 ## Current architecture
 
 Wallpaper Studio deliberately keeps the main responsibilities separate:
 
-- **Views** present the library and connected displays. Wallpaper cells receive plain values and actions; they do not own renderer state.
+- **Views** use a native `NavigationSplitView`, toolbar search, selectable media grid, and trailing inspector. Wallpaper cells receive plain values and actions; they do not own renderer state.
 - **WallpaperLibrary** owns durable wallpaper metadata and display assignments.
 - **WallpaperLibraryPersistence** stores the library as atomic Codable JSON.
 - **WallpaperStorage** owns filesystem paths and imports media into managed application storage.
@@ -37,8 +37,8 @@ Imported media is copied into `Library/` using a generated wallpaper UUID. The o
 1. Choose a local movie with the macOS file picker. MP4 and MOV are the formats surfaced in the UI copy, but AVFoundation decides whether the selected asset is actually playable.
 2. Validate that the file exists, is readable, is playable, and contains a video track.
 3. Copy it into managed Application Support storage through a temporary file and move it into place.
-4. Add its metadata to the Codable JSON library.
-5. Apply any library wallpaper to any connected display.
+4. Generate a lightweight JPEG preview in `Thumbnails/` and add the wallpaper metadata to the Codable JSON library. Missing previews are regenerated on launch without blocking import recovery.
+5. Select a wallpaper in the library, choose a connected display in the inspector, and apply it.
 6. Persist the display identity and wallpaper assignment.
 7. Restore exact display IDs first after relaunch/reconnect, then use an unambiguous hardware fallback based on vendor/model/serial. A missing display keeps a dormant assignment; an unknown display remains unassigned.
 
@@ -90,10 +90,11 @@ Lifecycle cleanup explicitly stops display observation, tears down wallpaper win
 
 ### v0.4 — Local library
 
-- [ ] Real thumbnails
+- [x] Real thumbnails
 - [ ] Editable metadata
 - [ ] Favorites
-- [ ] Search and filtering
+- [x] Search
+- [ ] Additional filtering
 - [ ] Additional library-management polish
 
 ### v0.5 — Extensible rendering

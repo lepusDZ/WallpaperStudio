@@ -14,6 +14,9 @@ final class AppDelegate:
     private let videoImportValidator =
         VideoImportValidator()
 
+    private let videoThumbnailGenerator =
+        VideoThumbnailGenerator()
+
     lazy var performanceBenchmark =
         DebugPerformanceBenchmark(
             engine: wallpaperEngine
@@ -59,6 +62,11 @@ final class AppDelegate:
         }
 
         wallpaperLibrary.load()
+
+        Task {
+            await generateMissingThumbnails()
+            wallpaperLibrary.load()
+        }
 
         wallpaperEngine
             .startDisplayMonitoring()
@@ -179,6 +187,10 @@ final class AppDelegate:
                     relativePath:
                         wallpaper.assetRelativePath
                 )
+
+                try wallpaperStorage.removeThumbnail(
+                    for: wallpaper.id
+                )
             } catch {
                 Logger.storage.error(
                     "Removed wallpaper metadata but could not delete its managed asset: \(error.localizedDescription, privacy: .public)"
@@ -261,6 +273,21 @@ final class AppDelegate:
                     )
 
                 do {
+                    try await videoThumbnailGenerator.generate(
+                        from: wallpaperStorage.assetURL(
+                            for: wallpaper
+                        ),
+                        to: wallpaperStorage.thumbnailURL(
+                            for: wallpaper.id
+                        )
+                    )
+                } catch {
+                    Logger.storage.warning(
+                        "Could not generate thumbnail for \(wallpaper.displayName, privacy: .public): \(error.localizedDescription, privacy: .public)"
+                    )
+                }
+
+                do {
                     try wallpaperLibrary.add(
                         wallpaper
                     )
@@ -270,6 +297,12 @@ final class AppDelegate:
                             relativePath:
                                 wallpaper.assetRelativePath
                         )
+
+                    try? wallpaperStorage
+                        .removeThumbnail(
+                            for: wallpaper.id
+                        )
+
                     throw error
                 }
 
@@ -373,39 +406,26 @@ final class AppDelegate:
     // MARK: - Configuration
 
     func setScalingMode(
-        _ mode: WallpaperScalingMode
+        _ mode: WallpaperScalingMode,
+        for wallpaperID: UUID
     ) {
-        wallpaperEngine
-            .setScalingMode(
-                mode
-            )
-
-        let wallpaperIDs =
-            Set(
-                wallpaperEngine
-                    .wallpaperAssignments
-                    .values
-                    .map(\.id)
-            )
-
-        for wallpaperID in wallpaperIDs {
-            do {
-                let wallpaper =
-                    try wallpaperLibrary
-                        .updateScalingMode(
-                            mode,
-                            for: wallpaperID
-                        )
-
-                wallpaperEngine
-                    .updateWallpaper(
-                        wallpaper
+        do {
+            let wallpaper =
+                try wallpaperLibrary
+                    .updateScalingMode(
+                        mode,
+                        for: wallpaperID
                     )
-            } catch {
-                Logger.storage.error(
-                    "Could not persist scaling mode: \(error.localizedDescription, privacy: .public)"
+
+            wallpaperEngine
+                .updateWallpaper(
+                    wallpaper
                 )
-            }
+        } catch {
+            presentError(
+                title: "Could Not Update Wallpaper",
+                message: error.localizedDescription
+            )
         }
     }
 
@@ -453,6 +473,37 @@ final class AppDelegate:
             == .stopped,
             wallpaperEngine.hasAnyWallpaperAssignment {
             _ = wallpaperEngine.start()
+        }
+    }
+
+
+    // MARK: - Thumbnails
+
+    private func generateMissingThumbnails() async {
+        for wallpaper in wallpaperLibrary.wallpapers {
+            let thumbnailURL =
+                wallpaperStorage.thumbnailURL(
+                    for: wallpaper.id
+                )
+
+            guard !FileManager.default.fileExists(
+                atPath: thumbnailURL.path
+            ) else {
+                continue
+            }
+
+            do {
+                try await videoThumbnailGenerator.generate(
+                    from: wallpaperStorage.assetURL(
+                        for: wallpaper
+                    ),
+                    to: thumbnailURL
+                )
+            } catch {
+                Logger.storage.warning(
+                    "Could not generate missing thumbnail for \(wallpaper.displayName, privacy: .public): \(error.localizedDescription, privacy: .public)"
+                )
+            }
         }
     }
 

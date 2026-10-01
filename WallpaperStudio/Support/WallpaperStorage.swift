@@ -31,6 +31,14 @@ struct WallpaperStorage: Sendable {
         )
     }
 
+    func thumbnailURL(
+        for wallpaperID: UUID
+    ) -> URL {
+        thumbnailsURL.appendingPathComponent(
+            "\(wallpaperID.uuidString).jpg"
+        )
+    }
+
     init(
         rootURL: URL? = nil
     ) {
@@ -88,6 +96,24 @@ struct WallpaperStorage: Sendable {
     ) -> URL {
         rootURL.appendingPathComponent(
             wallpaper.assetRelativePath
+        )
+    }
+
+    func removeThumbnail(
+        for wallpaperID: UUID
+    ) throws {
+        let url = thumbnailURL(
+            for: wallpaperID
+        )
+
+        guard FileManager.default.fileExists(
+            atPath: url.path
+        ) else {
+            return
+        }
+
+        try FileManager.default.removeItem(
+            at: url
         )
     }
 

@@ -27,9 +27,6 @@ struct WallpaperStudioApp: App {
                 library:
                     appDelegate
                         .wallpaperLibrary,
-                benchmark:
-                    appDelegate
-                        .performanceBenchmark,
                 onImport: {
                     appDelegate
                         .importWallpaper()
@@ -76,32 +73,23 @@ struct WallpaperStudioApp: App {
                             on: displayID
                         )
                 },
-                onStart: {
-                    appDelegate
-                        .startWallpaper()
-                },
-                onPause: {
-                    appDelegate
-                        .pauseWallpaper()
-                },
-                onResume: {
-                    appDelegate
-                        .resumeWallpaper()
-                },
-                onStop: {
-                    appDelegate
-                        .stopWallpaper()
-                },
-                onLifecycleStressTest: {
-                    appDelegate
-                        .runLifecycleStressTest()
-                },
                 onScalingModeChange: {
+                    wallpaperID,
                     mode in
 
                     appDelegate
                         .setScalingMode(
-                            mode
+                            mode,
+                            for: wallpaperID
+                        )
+                },
+                thumbnailURL: {
+                    wallpaperID in
+
+                    appDelegate
+                        .wallpaperStorage
+                        .thumbnailURL(
+                            for: wallpaperID
                         )
                 }
             )
@@ -112,8 +100,8 @@ struct WallpaperStudioApp: App {
             }
         }
         .defaultSize(
-            width: 1040,
-            height: 720
+            width: 1180,
+            height: 760
         )
         .restorationBehavior(
             .disabled
@@ -121,5 +109,53 @@ struct WallpaperStudioApp: App {
         .defaultLaunchBehavior(
             .presented
         )
+        .commands {
+            #if DEBUG
+            CommandMenu("Developer") {
+                Button(
+                    "Run 20x Lifecycle Test"
+                ) {
+                    appDelegate
+                        .runLifecycleStressTest()
+                }
+
+                Divider()
+
+                Button(
+                    "Quick Performance Benchmark"
+                ) {
+                    appDelegate
+                        .performanceBenchmark
+                        .runQuickSuite()
+                }
+
+                Button(
+                    "Full Performance Benchmark"
+                ) {
+                    appDelegate
+                        .performanceBenchmark
+                        .runFullSuite()
+                }
+
+                Button(
+                    "10-Min Multi-Display Profile"
+                ) {
+                    appDelegate
+                        .performanceBenchmark
+                        .runMultiDisplayProfile()
+                }
+
+                Divider()
+
+                Button(
+                    "Cancel Benchmark"
+                ) {
+                    appDelegate
+                        .performanceBenchmark
+                        .cancel()
+                }
+            }
+            #endif
+        }
     }
 }

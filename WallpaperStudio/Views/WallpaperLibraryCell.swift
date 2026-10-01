@@ -4,134 +4,186 @@ import SwiftUI
 struct WallpaperLibraryCell: View {
 
     let wallpaper: Wallpaper
+    let thumbnailURL: URL
     let assignedDisplayNames: [String]
-    let displays: [DisplayDescriptor]
+    let isSelected: Bool
+    let onSelect: () -> Void
 
-    let onApply: (DisplayID) -> Void
-    let onRemove: () -> Void
+    @State
+    private var isHovering = false
 
     var body: some View {
-        VStack(
-            alignment: .leading,
-            spacing: 12
+        Button(
+            action: onSelect
         ) {
-            thumbnailPlaceholder
-
             VStack(
                 alignment: .leading,
-                spacing: 4
+                spacing: 0
             ) {
-                Text(wallpaper.title)
-                    .font(.headline)
-                    .lineLimit(1)
+                thumbnail
 
-                Text(wallpaper.type.displayName)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-
-                assignmentLabel
+                details
             }
-
-            HStack {
-                Menu {
-                    if displays.isEmpty {
-                        Text("No displays connected")
-                    } else {
-                        ForEach(displays) { display in
-                            Button(display.name) {
-                                onApply(
-                                    display.id
-                                )
-                            }
-                        }
-                    }
-                } label: {
-                    Label(
-                        "Apply to Display",
-                        systemImage: "display"
-                    )
-                }
-                .disabled(displays.isEmpty)
-
-                Spacer()
-
-                Button(
-                    role: .destructive,
-                    action: onRemove
-                ) {
-                    Image(
-                        systemName: "trash"
-                    )
-                }
-                .help("Remove from Library")
-            }
-        }
-        .padding(12)
-        .background {
-            RoundedRectangle(
-                cornerRadius: 12
-            )
-            .fill(
+            .background(
                 Color(
                     nsColor:
                         .controlBackgroundColor
                 )
             )
-        }
-        .overlay {
-            RoundedRectangle(
-                cornerRadius: 12
+            .clipShape(
+                RoundedRectangle(
+                    cornerRadius:
+                        WallpaperStudioTheme
+                            .cardCornerRadius,
+                    style: .continuous
+                )
             )
-            .stroke(
-                Color(
-                    nsColor: .separatorColor
+            .overlay {
+                RoundedRectangle(
+                    cornerRadius:
+                        WallpaperStudioTheme
+                            .cardCornerRadius,
+                    style: .continuous
+                )
+                .stroke(
+                    isSelected
+                    ? Color.accentColor
+                    : Color(
+                        nsColor:
+                            .separatorColor
+                    ).opacity(
+                        isHovering
+                        ? 0.9
+                        : 0.55
+                    ),
+                    lineWidth:
+                        isSelected
+                        ? 2
+                        : 1
+                )
+            }
+            .shadow(
+                color: .black.opacity(
+                    isHovering ? 0.10 : 0.04
                 ),
-                lineWidth: 1
+                radius: isHovering ? 10 : 4,
+                y: isHovering ? 5 : 2
             )
         }
-    }
+        .buttonStyle(.plain)
+        .onHover {
+            hovering in
 
-    private var thumbnailPlaceholder:
-        some View {
-
-        ZStack {
-            RoundedRectangle(
-                cornerRadius: 8
-            )
-            .fill(.quaternary)
-
-            Image(
-                systemName: "film"
-            )
-            .font(
-                .system(size: 34)
-            )
-            .foregroundStyle(.secondary)
+            withAnimation(
+                .easeOut(duration: 0.12)
+            ) {
+                isHovering = hovering
+            }
         }
-        .aspectRatio(
-            16 / 9,
-            contentMode: .fit
+        .accessibilityLabel(
+            wallpaper.title
+        )
+        .accessibilityHint(
+            "Select wallpaper"
         )
     }
 
-    @ViewBuilder
-    private var assignmentLabel:
-        some View {
-
-        if assignedDisplayNames.isEmpty {
-            Text("Not assigned")
-                .font(.caption)
-                .foregroundStyle(.tertiary)
-        } else {
-            Label(
-                assignedDisplayNames.joined(
-                    separator: ", "
-                ),
-                systemImage: "display"
+    private var thumbnail: some View {
+        ZStack(alignment: .bottomLeading) {
+            WallpaperThumbnailView(
+                thumbnailURL:
+                    thumbnailURL
             )
+
+            LinearGradient(
+                colors: [
+                    .clear,
+                    .black.opacity(0.28)
+                ],
+                startPoint: .center,
+                endPoint: .bottom
+            )
+
+            Label(
+                "Video",
+                systemImage: "play.fill"
+            )
+            .font(
+                .caption2.weight(
+                    .semibold
+                )
+            )
+            .foregroundStyle(.white)
+            .padding(
+                .horizontal,
+                8
+            )
+            .padding(
+                .vertical,
+                5
+            )
+            .background(
+                .black.opacity(0.30),
+                in: Capsule()
+            )
+            .padding(10)
+        }
+        .clipShape(
+            UnevenRoundedRectangle(
+                topLeadingRadius:
+                    WallpaperStudioTheme
+                        .cardCornerRadius,
+                bottomLeadingRadius: 0,
+                bottomTrailingRadius: 0,
+                topTrailingRadius:
+                    WallpaperStudioTheme
+                        .cardCornerRadius,
+                style: .continuous
+            )
+        )
+    }
+
+    private var details: some View {
+        VStack(
+            alignment: .leading,
+            spacing: 7
+        ) {
+            Text(wallpaper.title)
+                .font(
+                    .headline.weight(
+                        .semibold
+                    )
+                )
+                .lineLimit(1)
+
+            HStack(spacing: 6) {
+                Text(
+                    wallpaper
+                        .originalFileExtension
+                        .uppercased()
+                )
+
+                if !assignedDisplayNames.isEmpty {
+                    Text("•")
+
+                    Label(
+                        assignmentText,
+                        systemImage: "display"
+                    )
+                }
+            }
             .font(.caption)
             .foregroundStyle(.secondary)
             .lineLimit(1)
         }
+        .padding(12)
+    }
+
+    private var assignmentText: String {
+        if assignedDisplayNames.count == 1 {
+            return assignedDisplayNames[0]
+        }
+
+        return "\(assignedDisplayNames.count) displays"
     }
 }

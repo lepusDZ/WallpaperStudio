@@ -9,48 +9,34 @@ struct ContentView: View {
     @ObservedObject
     var library: WallpaperLibrary
 
-    @ObservedObject
-    var benchmark: DebugPerformanceBenchmark
-
     let onImport: () -> Void
-
-    let onApply:
-        (UUID, DisplayID) -> Void
-
-    let onRemove:
-        (UUID) -> Void
-
-    let onClearWallpaper:
-        (DisplayID) -> Void
-
-    let onPauseDisplay:
-        (DisplayID) -> Void
-
-    let onResumeDisplay:
-        (DisplayID) -> Void
-
-    let onStart: () -> Void
-    let onPause: () -> Void
-    let onResume: () -> Void
-    let onStop: () -> Void
-
-    let onLifecycleStressTest:
-        () -> Void
-
+    let onApply: (UUID, DisplayID) -> Void
+    let onRemove: (UUID) -> Void
+    let onClearWallpaper: (DisplayID) -> Void
+    let onPauseDisplay: (DisplayID) -> Void
+    let onResumeDisplay: (DisplayID) -> Void
     let onScalingModeChange:
-        (WallpaperScalingMode) -> Void
+        (UUID, WallpaperScalingMode) -> Void
+    let thumbnailURL: (UUID) -> URL
 
     @State
-    private var scalingMode:
-        WallpaperScalingMode = .fill
+    private var selectedWallpaperID: UUID?
+
+    @State
+    private var selectedDisplayID: DisplayID?
+
+    @State
+    private var searchText = ""
 
     private let columns = [
         GridItem(
             .adaptive(
-                minimum: 230,
-                maximum: 320
+                minimum: 250,
+                maximum: 360
             ),
-            spacing: 16
+            spacing:
+                WallpaperStudioTheme
+                    .gridSpacing
         )
     ]
 
@@ -60,6 +46,14 @@ struct ContentView: View {
         } detail: {
             libraryView
         }
+        .navigationSplitViewStyle(
+            .balanced
+        )
+        .searchable(
+            text: $searchText,
+            placement: .toolbar,
+            prompt: "Search Library"
+        )
         .toolbar {
             ToolbarItem(
                 placement: .primaryAction
@@ -72,12 +66,69 @@ struct ContentView: View {
                         systemImage: "plus"
                     )
                 }
+                .help("Import Video")
                 .keyboardShortcut("i")
             }
         }
+        .inspector(
+            isPresented:
+                inspectorPresented
+        ) {
+            if let selectedWallpaper {
+                WallpaperInspector(
+                    wallpaper:
+                        selectedWallpaper,
+                    thumbnailURL:
+                        thumbnailURL(
+                            selectedWallpaper.id
+                        ),
+                    assignedDisplayNames:
+                        assignedDisplayNames(
+                            for:
+                                selectedWallpaper.id
+                        ),
+                    selectedDisplay:
+                        selectedDisplay,
+                    onApply: {
+                        displayID in
+
+                        onApply(
+                            selectedWallpaper.id,
+                            displayID
+                        )
+                    },
+                    onRemove: {
+                        onRemove(
+                            selectedWallpaper.id
+                        )
+
+                        selectedWallpaperID = nil
+                    },
+                    onScalingModeChange: {
+                        mode in
+
+                        onScalingModeChange(
+                            selectedWallpaper.id,
+                            mode
+                        )
+                    }
+                )
+                .inspectorColumnWidth(
+                    min: 280,
+                    ideal: 320,
+                    max: 390
+                )
+            }
+        }
         .onAppear {
-            scalingMode =
-                engine.scalingMode
+            chooseDefaultDisplayIfNeeded()
+        }
+        .onChange(
+            of: engine.displays
+        ) {
+            _, _ in
+
+            chooseDefaultDisplayIfNeeded()
         }
     }
 
@@ -86,44 +137,44 @@ struct ContentView: View {
     private var displaySidebar:
         some View {
 
-        List {
+        List(
+            selection:
+                $selectedDisplayID
+        ) {
             Section("Displays") {
                 if engine.displays.isEmpty {
-                    Text("No displays detected")
-                        .foregroundStyle(
-                            .secondary
-                        )
+                    Label(
+                        "No Displays",
+                        systemImage:
+                            "display.slash"
+                    )
+                    .foregroundStyle(
+                        .secondary
+                    )
                 } else {
                     ForEach(
                         engine.displays
-                    ) { display in
+                    ) {
+                        display in
+
                         displayRow(
                             display
                         )
+                        .tag(display.id)
                     }
                 }
             }
-
-            Section("Playback") {
-                LabeledContent(
-                    "Engine",
-                    value:
-                        engine.state.rawValue
-                            .capitalized
-                )
-
-                #if DEBUG
-                debugPlaybackControls
-                #endif
-            }
         }
+        .listStyle(.sidebar)
         .navigationTitle(
             "Wallpaper Studio"
         )
         .navigationSplitViewColumnWidth(
-            min: 220,
-            ideal: 260,
-            max: 320
+            min: 210,
+            ideal:
+                WallpaperStudioTheme
+                    .sidebarWidth,
+            max: 310
         )
     }
 
@@ -140,46 +191,51 @@ struct ContentView: View {
                 display.id
             )
 
-        return VStack(
-            alignment: .leading,
-            spacing: 5
-        ) {
-            HStack {
-                Image(
-                    systemName:
-                        display.isBuiltIn
-                        ? "laptopcomputer"
-                        : "display"
-                )
-                .foregroundStyle(.secondary)
+        return HStack(spacing: 10) {
+            Image(
+                systemName:
+                    display.isBuiltIn
+                    ? "laptopcomputer"
+                    : "display"
+            )
+            .font(.body)
+            .foregroundStyle(.secondary)
+            .frame(width: 22)
 
+            VStack(
+                alignment: .leading,
+                spacing: 2
+            ) {
                 Text(display.name)
                     .fontWeight(.medium)
                     .lineLimit(1)
 
-                Spacer()
-
-                if isPaused {
-                    Image(
-                        systemName: "pause.fill"
-                    )
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                }
+                Text(
+                    wallpaper?.title
+                    ?? "No wallpaper"
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
             }
 
-            Text(
-                wallpaper?.title
-                ?? "Unassigned"
-            )
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .lineLimit(1)
+            Spacer(minLength: 4)
+
+            if isPaused {
+                Image(
+                    systemName:
+                        "pause.circle.fill"
+                )
+                .foregroundStyle(.secondary)
+            }
         }
+        .padding(
+            .vertical,
+            3
+        )
         .contextMenu {
             if wallpaper != nil {
-                if engine.state
-                    != .stopped {
+                if engine.state != .stopped {
                     if isPaused {
                         Button("Resume") {
                             onResumeDisplay(
@@ -194,6 +250,8 @@ struct ContentView: View {
                         }
                     }
                 }
+
+                Divider()
 
                 Button(
                     "Clear Wallpaper",
@@ -212,58 +270,99 @@ struct ContentView: View {
     private var libraryView:
         some View {
 
-        VStack(spacing: 0) {
-            libraryHeader
-
-            Divider()
-
+        Group {
             if library.wallpapers.isEmpty {
                 emptyLibrary
+            } else if filteredWallpapers
+                .isEmpty {
+                noSearchResults
             } else {
                 wallpaperGrid
             }
-
-            #if DEBUG
-            Divider()
-            debugFooter
-            #endif
         }
+        .background(
+            Color(
+                nsColor:
+                    .windowBackgroundColor
+            )
+        )
         .navigationTitle("Library")
     }
 
-    private var libraryHeader:
+    private var wallpaperGrid:
         some View {
 
-        HStack {
+        ScrollView {
             VStack(
                 alignment: .leading,
-                spacing: 4
+                spacing: 14
             ) {
-                Text("Local Wallpapers")
-                    .font(.title2)
-                    .fontWeight(.semibold)
+                librarySummary
 
-                Text(
-                    library.wallpapers.count == 1
-                    ? "1 imported wallpaper"
-                    : "\(library.wallpapers.count) imported wallpapers"
-                )
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                LazyVGrid(
+                    columns: columns,
+                    alignment: .leading,
+                    spacing:
+                        WallpaperStudioTheme
+                            .gridSpacing
+                ) {
+                    ForEach(
+                        filteredWallpapers
+                    ) {
+                        wallpaper in
+
+                        WallpaperLibraryCell(
+                            wallpaper: wallpaper,
+                            thumbnailURL:
+                                thumbnailURL(
+                                    wallpaper.id
+                                ),
+                            assignedDisplayNames:
+                                assignedDisplayNames(
+                                    for:
+                                        wallpaper.id
+                                ),
+                            isSelected:
+                                selectedWallpaperID
+                                == wallpaper.id,
+                            onSelect: {
+                                selectedWallpaperID =
+                                    wallpaper.id
+                            }
+                        )
+                    }
+                }
             }
+            .padding(
+                WallpaperStudioTheme
+                    .contentPadding
+            )
+        }
+    }
+
+    private var librarySummary:
+        some View {
+
+        HStack(spacing: 12) {
+            Text(libraryCountText)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
 
             Spacer()
 
-            Button(
-                action: onImport
-            ) {
-                Label(
-                    "Import",
-                    systemImage: "plus"
-                )
+            if let selectedDisplay {
+                HStack(spacing: 6) {
+                    Text("Apply to")
+
+                    Label(
+                        selectedDisplay.name,
+                        systemImage: "display"
+                    )
+                }
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
             }
         }
-        .padding(20)
     }
 
     private var emptyLibrary:
@@ -271,17 +370,13 @@ struct ContentView: View {
 
         ContentUnavailableView {
             Label(
-                "No Wallpapers",
-                systemImage: "film.stack"
+                "No Wallpapers Yet",
+                systemImage:
+                    "rectangle.stack.badge.plus"
             )
         } description: {
             Text(
-                "Import an MP4 or MOV video to add it to your local library."
-            )
-        } actions: {
-            Button(
-                "Import Video",
-                action: onImport
+                "Use the + button in the toolbar to import an MP4 or MOV video."
             )
         }
         .frame(
@@ -290,44 +385,97 @@ struct ContentView: View {
         )
     }
 
-    private var wallpaperGrid:
+    private var noSearchResults:
         some View {
 
-        ScrollView {
-            LazyVGrid(
-                columns: columns,
-                alignment: .leading,
-                spacing: 16
-            ) {
-                ForEach(
-                    library.wallpapers
-                ) { wallpaper in
-                    WallpaperLibraryCell(
-                        wallpaper: wallpaper,
-                        assignedDisplayNames:
-                            assignedDisplayNames(
-                                for: wallpaper.id
-                            ),
-                        displays:
-                            engine.displays,
-                        onApply: {
-                            displayID in
+        ContentUnavailableView.search(
+            text: searchText
+        )
+        .frame(
+            maxWidth: .infinity,
+            maxHeight: .infinity
+        )
+    }
 
-                            onApply(
-                                wallpaper.id,
-                                displayID
-                            )
-                        },
-                        onRemove: {
-                            onRemove(
-                                wallpaper.id
-                            )
-                        }
-                    )
+    private var filteredWallpapers:
+        [Wallpaper] {
+
+        let wallpapers =
+            library.wallpapers.sorted {
+                $0.createdAt > $1.createdAt
+            }
+
+        let query =
+            searchText.trimmingCharacters(
+                in: .whitespacesAndNewlines
+            )
+
+        guard !query.isEmpty else {
+            return wallpapers
+        }
+
+        return wallpapers.filter {
+            wallpaper in
+
+            wallpaper.title.localizedCaseInsensitiveContains(
+                query
+            )
+            || wallpaper.originalFilename
+                .localizedCaseInsensitiveContains(
+                    query
+                )
+        }
+    }
+
+    private var selectedWallpaper:
+        Wallpaper? {
+
+        guard let selectedWallpaperID
+        else {
+            return nil
+        }
+
+        return library.wallpaper(
+            withID: selectedWallpaperID
+        )
+    }
+
+    private var selectedDisplay:
+        DisplayDescriptor? {
+
+        guard let selectedDisplayID
+        else {
+            return nil
+        }
+
+        return engine.displays.first {
+            $0.id == selectedDisplayID
+        }
+    }
+
+    private var inspectorPresented:
+        Binding<Bool> {
+
+        Binding(
+            get: {
+                selectedWallpaper != nil
+            },
+            set: {
+                isPresented in
+
+                if !isPresented {
+                    selectedWallpaperID = nil
                 }
             }
-            .padding(20)
-        }
+        )
+    }
+
+    private var libraryCountText: String {
+        let count = filteredWallpapers.count
+
+        return count == 1
+        ? "1 wallpaper"
+        : "\(count) wallpapers"
     }
 
     private func assignedDisplayNames(
@@ -350,120 +498,24 @@ struct ContentView: View {
                     ? "Display"
                     : name
             }
+            .sorted()
     }
 
-    // MARK: - Debug
-
-    #if DEBUG
-
-    private var debugPlaybackControls:
-        some View {
-
-        VStack(
-            alignment: .leading,
-            spacing: 8
-        ) {
-            HStack {
-                Button(
-                    "Start",
-                    action: onStart
-                )
-
-                Button(
-                    "Pause",
-                    action: onPause
-                )
-
-                Button(
-                    "Resume",
-                    action: onResume
-                )
-
-                Button(
-                    "Stop",
-                    action: onStop
-                )
-            }
-            .buttonStyle(.borderless)
-
-            Button(
-                "Run 20x Lifecycle Test",
-                action: onLifecycleStressTest
-            )
-            .buttonStyle(.borderless)
+    private func chooseDefaultDisplayIfNeeded() {
+        if let selectedDisplayID,
+           engine.displays.contains(
+                where: {
+                    $0.id
+                        == selectedDisplayID
+                }
+           ) {
+            return
         }
+
+        selectedDisplayID =
+            engine.displays.first(
+                where: \.isMain
+            )?.id
+            ?? engine.displays.first?.id
     }
-
-    private var debugFooter:
-        some View {
-
-        HStack(spacing: 16) {
-            Picker(
-                "Scaling",
-                selection: $scalingMode
-            ) {
-                ForEach(
-                    WallpaperScalingMode
-                        .allCases,
-                    id: \.self
-                ) { mode in
-                    Text(mode.displayName)
-                        .tag(mode)
-                }
-            }
-            .frame(width: 240)
-            .onChange(
-                of: scalingMode
-            ) { _, mode in
-                onScalingModeChange(
-                    mode
-                )
-            }
-
-            Spacer()
-
-            if benchmark.isRunning {
-                ProgressView(
-                    value: benchmark.progress
-                )
-                .frame(width: 120)
-
-                Text(benchmark.statusText)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-
-                Button("Cancel") {
-                    benchmark.cancel()
-                }
-            } else {
-                Button("Quick Benchmark") {
-                    benchmark.runQuickSuite()
-                }
-
-                Button("Full Benchmark") {
-                    benchmark.runFullSuite()
-                }
-
-                Button("10-Min Multi-Display") {
-                    benchmark
-                        .runMultiDisplayProfile()
-                }
-            }
-
-            if let reportURL =
-                benchmark.lastReportURL {
-                Button("Show Report") {
-                    NSWorkspace.shared
-                        .activateFileViewerSelecting(
-                            [reportURL]
-                        )
-                }
-            }
-        }
-        .padding(12)
-        .background(.regularMaterial)
-    }
-
-    #endif
 }
