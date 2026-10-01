@@ -76,6 +76,7 @@ struct ContentView: View {
                 VStack(alignment: .leading, spacing: 5) {
                     Text("Wallpaper Studio")
                         .font(.system(size: 30, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.82))
 
                     Text("Choose where it goes, then click a wallpaper.")
                         .font(.subheadline)
