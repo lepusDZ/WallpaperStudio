@@ -35,7 +35,6 @@
 		9C3D52593055E7680034F5DB /* Support */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = Support; sourceTree = "<group>"; };
 		9C4D5641305F81420050AC87 /* Engine */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = Engine; sourceTree = "<group>"; };
 		9C4D5647305F814A0050AC87 /* Rendering */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = Rendering; sourceTree = "<group>"; };
-		9C4D564B305F817A0050AC87 /* Performance */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = Performance; sourceTree = "<group>"; };
 		9C4D567F3061D2D90050AC87 /* Models */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = Models; sourceTree = "<group>"; };
 		9C9535ED305879500044004E /* Platform */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = Platform; sourceTree = "<group>"; };
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -76,7 +75,6 @@
 				9C4D5647305F814A0050AC87 /* Rendering */,
 				9C3D52593055E7680034F5DB /* Support */,
 				9C0E7BCA305CC784003BC32E /* Views */,
-				9C4D564B305F817A0050AC87 /* Performance */,
 				9C4D565D3061D1F50050AC87 /* AppDelegate.swift */,
 				9C4D565E3061D1F50050AC87 /* WallpaperStudioApp.swift */,
 			);
@@ -120,7 +118,6 @@
 				9C3D52593055E7680034F5DB /* Support */,
 				9C4D5641305F81420050AC87 /* Engine */,
 				9C4D5647305F814A0050AC87 /* Rendering */,
-				9C4D564B305F817A0050AC87 /* Performance */,
 				9C4D567F3061D2D90050AC87 /* Models */,
 				9C9535ED305879500044004E /* Platform */,
 			);

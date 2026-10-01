@@ -14,7 +14,7 @@ struct WallpaperStudioTests {
         let engine = WallpaperEngine()
 
         #expect(engine.state == .stopped)
-        #expect(engine.videoURL == nil)
+        #expect(engine.hasAnyWallpaperAssignment == false)
     }
 
     @Test
@@ -25,29 +25,6 @@ struct WallpaperStudioTests {
 
         #expect(started == false)
         #expect(engine.state == .stopped)
-    }
-
-    @Test
-    func engineCanStoreSelectedVideoURLWhileStopped() {
-        let engine = WallpaperEngine()
-
-        let url = URL(
-            fileURLWithPath: "/tmp/test-wallpaper.mp4"
-        )
-
-        let accepted = engine.setVideoURL(url)
-
-        #expect(accepted)
-        #expect(engine.videoURL == url)
-    }
-
-    @Test
-    func engineScalingModeCanChangeWhileStopped() {
-        let engine = WallpaperEngine()
-
-        engine.setScalingMode(.fit)
-
-        #expect(engine.scalingMode == .fit)
     }
 
     // MARK: - Renderer
@@ -106,6 +83,26 @@ struct WallpaperStudioTests {
         #expect(
             renderer.playerLayer.player == nil
         )
+    }
+
+    @Test
+    func rendererLifecycleCanRepeatTwentyTimes() {
+        for _ in 0..<20 {
+            let renderer = makeTestRenderer()
+
+            _ = VideoWallpaperView(
+                frame: testFrame,
+                renderer: renderer
+            )
+
+            renderer.play()
+            renderer.pause()
+            renderer.stop()
+
+            #expect(
+                renderer.playerLayer.player == nil
+            )
+        }
     }
 
     // MARK: - Scaling

@@ -109,53 +109,6 @@ struct WallpaperStudioApp: App {
         .defaultLaunchBehavior(
             .presented
         )
-        .commands {
-            #if DEBUG
-            CommandMenu("Developer") {
-                Button(
-                    "Run 20x Lifecycle Test"
-                ) {
-                    appDelegate
-                        .runLifecycleStressTest()
-                }
 
-                Divider()
-
-                Button(
-                    "Quick Performance Benchmark"
-                ) {
-                    appDelegate
-                        .performanceBenchmark
-                        .runQuickSuite()
-                }
-
-                Button(
-                    "Full Performance Benchmark"
-                ) {
-                    appDelegate
-                        .performanceBenchmark
-                        .runFullSuite()
-                }
-
-                Button(
-                    "10-Min Multi-Display Profile"
-                ) {
-                    appDelegate
-                        .performanceBenchmark
-                        .runMultiDisplayProfile()
-                }
-
-                Divider()
-
-                Button(
-                    "Cancel Benchmark"
-                ) {
-                    appDelegate
-                        .performanceBenchmark
-                        .cancel()
-                }
-            }
-            #endif
-        }
     }
 }

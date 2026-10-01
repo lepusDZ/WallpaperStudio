@@ -12,9 +12,6 @@ final class WallpaperEngine: ObservableObject {
     private var displaySessions:
         [DisplayID: WallpaperDisplaySession] = [:]
 
-    // Used by the existing performance benchmark so it can temporarily
-    // run the same video on every display without destroying assignments.
-    private var uniformVideoOverrideURL: URL?
 
     var onDisplayTopologyChange:
         (@MainActor ([DisplayDescriptor]) -> Void)?
@@ -34,19 +31,9 @@ final class WallpaperEngine: ObservableObject {
     @Published
     private(set) var state: WallpaperEngineState = .stopped
 
-    @Published
-    private(set) var scalingMode:
-        WallpaperScalingMode = .fill
-
-    /// Compatibility with the Day 9 benchmark.
-    /// Normal app usage should use per-display assignments instead.
-    var videoURL: URL? {
-        uniformVideoOverrideURL
-    }
 
     var hasAnyWallpaperAssignment: Bool {
-        uniformVideoOverrideURL != nil
-        || !wallpaperAssignments.isEmpty
+        !wallpaperAssignments.isEmpty
     }
 
     init(
@@ -95,9 +82,6 @@ final class WallpaperEngine: ObservableObject {
             return false
         }
 
-        // A user-selected per-display assignment takes us out of the
-        // temporary uniform benchmark mode.
-        uniformVideoOverrideURL = nil
 
         if wallpaperAssignments[
             displayID
@@ -151,8 +135,6 @@ final class WallpaperEngine: ObservableObject {
     func clearWallpaper(
         for displayID: DisplayID
     ) {
-        uniformVideoOverrideURL = nil
-
         wallpaperAssignments.removeValue(
             forKey: displayID
         )
@@ -172,38 +154,6 @@ final class WallpaperEngine: ObservableObject {
         Logger.engine.info(
             "Cleared wallpaper assignment for display \(displayID.rawValue, privacy: .public)"
         )
-    }
-
-    // MARK: - Uniform Video Compatibility
-
-    /// Used by the existing performance benchmark.
-    /// This does not overwrite the normal per-display assignment dictionary.
-    @discardableResult
-    func setVideoURL(
-        _ url: URL
-    ) -> Bool {
-        guard state == .stopped else {
-            Logger.engine.warning(
-                "Uniform video source can only be changed while stopped"
-            )
-            return false
-        }
-
-        uniformVideoOverrideURL = url
-
-        Logger.engine.info(
-            "Temporary uniform wallpaper set to \(url.lastPathComponent, privacy: .public)"
-        )
-
-        return true
-    }
-
-    func clearVideoURL() {
-        guard state == .stopped else {
-            return
-        }
-
-        uniformVideoOverrideURL = nil
     }
 
     // MARK: - Global Lifecycle
@@ -369,28 +319,6 @@ final class WallpaperEngine: ObservableObject {
 
         Logger.engine.info(
             "Resumed wallpaper on display \(displayID.rawValue, privacy: .public)"
-        )
-    }
-
-    // MARK: - Scaling
-
-    func setScalingMode(
-        _ mode: WallpaperScalingMode
-    ) {
-        guard scalingMode != mode else {
-            return
-        }
-
-        scalingMode = mode
-
-        for session in displaySessions.values {
-            session.setScalingMode(
-                mode
-            )
-        }
-
-        Logger.engine.info(
-            "Scaling mode changed to \(mode.displayName, privacy: .public)"
         )
     }
 
@@ -644,15 +572,6 @@ final class WallpaperEngine: ObservableObject {
     private func effectiveSource(
         for displayID: DisplayID
     ) -> WallpaperSource? {
-        if let uniformVideoOverrideURL {
-            return WallpaperSource(
-                url: uniformVideoOverrideURL,
-                displayName:
-                    uniformVideoOverrideURL.lastPathComponent,
-                scalingMode: scalingMode
-            )
-        }
-
         guard let wallpaper =
             wallpaperAssignments[
                 displayID

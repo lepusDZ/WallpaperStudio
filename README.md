@@ -50,8 +50,7 @@ The following checks are intentionally not marked as completed by source changes
 - Quit and relaunch with both displays connected.
 - Quit with the LG disconnected, relaunch on the built-in display, then reconnect the LG and verify its dormant assignment returns without replacing the built-in assignment.
 - If practical, launch with only the external display connected and verify the known assignment is restored.
-- Run the Debug **10-Min Multi-Display** profile while two different wallpapers are active. It writes CPU/memory samples under `~/Documents/WallpaperStudio/Benchmarks/`.
-- Use Instruments/Activity Monitor during the same run to check for sustained memory growth, leaked windows/renderers, unexpected CPU spikes, or playback sessions that survive removal/disconnect/quit.
+- Run a 10-minute two-display session and use Instruments/Activity Monitor to check for sustained memory growth, leaked windows/renderers, unexpected CPU spikes, or playback sessions that survive removal/disconnect/quit.
 - Repeat import/apply/remove and display disconnect/reconnect cycles before treating the phase as reliable.
 
 Lifecycle cleanup explicitly stops display observation, tears down wallpaper windows, detaches AVPlayer layers, disables looping, and removes queued player items during shutdown.
@@ -118,7 +117,7 @@ Lifecycle cleanup explicitly stops display observation, tears down wallpaper win
 
 Open `WallpaperStudio.xcodeproj` in Xcode.
 
-The project targets modern macOS SDKs and currently uses Swift 6 strict concurrency. Keep new code small and purpose-specific; avoid adding persistence or architecture frameworks when simple Codable/filesystem services are sufficient.
+The project targets modern macOS SDKs and currently uses Swift 6 strict concurrency. Keep new code small and purpose-specific; avoid adding persistence or architecture frameworks when simple Codable/filesystem services are sufficient. Lifecycle regressions belong in the test target rather than in user-facing debug commands; performance profiling is done with Instruments/Activity Monitor when a physical multi-display run is needed.
 
 ## License
 

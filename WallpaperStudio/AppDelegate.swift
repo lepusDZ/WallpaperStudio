@@ -17,10 +17,6 @@ final class AppDelegate:
     private let videoThumbnailGenerator =
         VideoThumbnailGenerator()
 
-    lazy var performanceBenchmark =
-        DebugPerformanceBenchmark(
-            engine: wallpaperEngine
-        )
 
     override init() {
         let storage = WallpaperStorage()
@@ -87,7 +83,6 @@ final class AppDelegate:
             "Wallpaper Studio is terminating"
         )
 
-        performanceBenchmark.cancel()
         wallpaperEngine.shutdown()
     }
 
@@ -96,14 +91,6 @@ final class AppDelegate:
     func importWallpaper() {
         importWallpaper(
             assignTo: nil
-        )
-    }
-
-    func chooseWallpaper(
-        for displayID: DisplayID
-    ) {
-        importWallpaper(
-            assignTo: displayID
         )
     }
 
@@ -365,24 +352,6 @@ final class AppDelegate:
         }
     }
 
-    // MARK: - Global Controls
-
-    func startWallpaper() {
-        _ = wallpaperEngine.start()
-    }
-
-    func pauseWallpaper() {
-        wallpaperEngine.pause()
-    }
-
-    func resumeWallpaper() {
-        wallpaperEngine.resume()
-    }
-
-    func stopWallpaper() {
-        wallpaperEngine.stop()
-    }
-
     // MARK: - Per-Display Controls
 
     func pauseWallpaper(
@@ -523,37 +492,4 @@ final class AppDelegate:
         alert.runModal()
     }
 
-    // MARK: - Debug
-
-    func runLifecycleStressTest() {
-        Logger.engine.info(
-            "Starting 20-cycle lifecycle stress test"
-        )
-
-        guard wallpaperEngine
-            .hasAnyWallpaperAssignment
-        else {
-            Logger.engine.warning(
-                "Lifecycle test requires at least one wallpaper assignment"
-            )
-            return
-        }
-
-        wallpaperEngine.stop()
-
-        for iteration in 1...20 {
-            Logger.engine.debug(
-                "Lifecycle test iteration \(iteration)"
-            )
-
-            _ = wallpaperEngine.start()
-            wallpaperEngine.pause()
-            wallpaperEngine.resume()
-            wallpaperEngine.stop()
-        }
-
-        Logger.engine.info(
-            "20-cycle lifecycle stress test completed"
-        )
-    }
 }
