@@ -110,5 +110,47 @@ struct WallpaperStudioApp: App {
             .presented
         )
 
+        MenuBarExtra(
+            "Wallpaper Studio",
+            systemImage: "photo.on.rectangle"
+        ) {
+            MenuBarControlView(
+                engine:
+                    appDelegate
+                        .wallpaperEngine,
+                library:
+                    appDelegate
+                        .wallpaperLibrary,
+                onApply: {
+                    wallpaperID,
+                    displayID in
+
+                    appDelegate
+                        .applyWallpaper(
+                            wallpaperID,
+                            to: displayID
+                        )
+                },
+                onClearWallpaper: {
+                    displayID in
+
+                    appDelegate
+                        .clearWallpaper(
+                            for: displayID
+                        )
+                },
+                thumbnailURL: {
+                    wallpaperID in
+
+                    appDelegate
+                        .wallpaperStorage
+                        .thumbnailURL(
+                            for: wallpaperID
+                        )
+                }
+            )
+        }
+        .menuBarExtraStyle(.window)
+
     }
 }
