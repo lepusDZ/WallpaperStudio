@@ -80,7 +80,7 @@ final class AppDelegate:
         )
 
         performanceBenchmark.cancel()
-        wallpaperEngine.stop()
+        wallpaperEngine.shutdown()
     }
 
     // MARK: - Wallpaper Assignment

@@ -123,6 +123,7 @@ final class VideoWallpaperRenderer {
 
         player.pause()
         looper.disableLooping()
+        player.removeAllItems()
 
         playerLayer.player = nil
 

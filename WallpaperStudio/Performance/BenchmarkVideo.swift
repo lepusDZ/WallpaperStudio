@@ -178,6 +178,143 @@ final class DebugPerformanceBenchmark: ObservableObject {
         )
     }
 
+    func runMultiDisplayProfile() {
+        guard !isRunning else {
+            return
+        }
+
+        let assignments =
+            engine.wallpaperAssignments
+
+        let distinctWallpaperIDs =
+            Set(
+                assignments.values
+                    .map(\.id)
+            )
+
+        guard assignments.count >= 2,
+              distinctWallpaperIDs.count >= 2
+        else {
+            statusText =
+                "Assign two different wallpapers to two connected displays first"
+            return
+        }
+
+        let displayNames =
+            Dictionary(
+                uniqueKeysWithValues:
+                    engine.displays.map {
+                        ($0.id, $0.name)
+                    }
+            )
+
+        let assignmentDescriptions =
+            assignments
+                .sorted {
+                    $0.key < $1.key
+                }
+                .map {
+                    displayID, wallpaper in
+
+                    let displayName =
+                        displayNames[displayID]
+                        ?? displayID.rawValue
+
+                    return "\(displayName): \(wallpaper.displayName)"
+                }
+
+        let previousState = engine.state
+
+        isRunning = true
+        progress = 0
+        statusText =
+            "Preparing 10-minute multi-display profile..."
+
+        benchmarkTask = Task { [weak self] in
+            guard let self else {
+                return
+            }
+
+            defer {
+                switch previousState {
+                case .stopped:
+                    engine.stop()
+
+                case .running:
+                    break
+
+                case .paused:
+                    engine.pause()
+                }
+
+                isRunning = false
+                benchmarkTask = nil
+            }
+
+            do {
+                switch engine.state {
+                case .stopped:
+                    guard engine.start() else {
+                        throw BenchmarkError
+                            .unableToStartWallpaper
+                    }
+
+                case .paused:
+                    engine.resume()
+
+                case .running:
+                    break
+                }
+
+                let samples =
+                    try await collectSamples(
+                        durationSeconds: 600,
+                        sampleIntervalSeconds: 30,
+                        runIndex: 0,
+                        totalRuns: 1
+                    )
+
+                let reportURL =
+                    try BenchmarkReportWriter
+                        .writeMultiDisplayProfile(
+                            assignments:
+                                assignmentDescriptions,
+                            samples: samples,
+                            durationSeconds: 600,
+                            sampleIntervalSeconds: 30
+                        )
+
+                lastReportURL = reportURL
+                progress = 1
+                statusText =
+                    "Multi-display profile complete"
+
+                Logger.performance.info(
+                    "Multi-display profile complete: \(reportURL.path, privacy: .public)"
+                )
+
+                NSWorkspace.shared
+                    .activateFileViewerSelecting(
+                        [reportURL]
+                    )
+            } catch is CancellationError {
+                statusText =
+                    "Multi-display profile cancelled"
+
+                Logger.performance.info(
+                    "Multi-display profile cancelled"
+                )
+            } catch {
+                statusText =
+                    "Multi-display profile failed"
+
+                Logger.performance.error(
+                    "Multi-display profile failed: \(error.localizedDescription, privacy: .public)"
+                )
+            }
+        }
+    }
+
     func cancel() {
         benchmarkTask?.cancel()
     }
@@ -615,14 +752,13 @@ final class DebugPerformanceBenchmark: ObservableObject {
             scalingMode
         )
 
-        guard let videoURL else {
+        if let videoURL {
+            _ = engine.setVideoURL(
+                videoURL
+            )
+        } else {
             engine.clearVideoURL()
-            return
         }
-
-        _ = engine.setVideoURL(
-            videoURL
-        )
 
         switch state {
         case .stopped:
@@ -971,6 +1107,102 @@ private enum BenchmarkReportWriter {
             samplesCSV:
                 samplesCSVURL
         )
+    }
+
+    static func writeMultiDisplayProfile(
+        assignments: [String],
+        samples: [PerformanceSample],
+        durationSeconds: Int,
+        sampleIntervalSeconds: Int
+    ) throws -> URL {
+        let directory =
+            try makeOutputDirectory(
+                suiteName:
+                    "Phase-2-Multi-Display"
+            )
+
+        let reportURL =
+            directory.appendingPathComponent(
+                "multi-display-profile.md"
+            )
+
+        let measuredSamples =
+            samples.dropFirst()
+
+        let averageCPU =
+            measuredSamples.isEmpty
+            ? 0
+            : measuredSamples
+                .map(\.cpuPercent)
+                .reduce(0, +)
+                / Double(measuredSamples.count)
+
+        let peakCPU =
+            measuredSamples
+                .map(\.cpuPercent)
+                .max()
+            ?? 0
+
+        let initialMemory =
+            samples.first?.memoryMB
+            ?? 0
+
+        let finalMemory =
+            samples.last?.memoryMB
+            ?? 0
+
+        let peakMemory =
+            samples
+                .map(\.memoryMB)
+                .max()
+            ?? 0
+
+        var report = """
+        # Wallpaper Studio Phase 2 Multi-Display Profile
+
+        Duration: \(durationSeconds) seconds
+
+        Sample interval: \(sampleIntervalSeconds) seconds
+
+        ## Active assignments
+
+        """
+
+        for assignment in assignments {
+            report += "- \(assignment)\n"
+        }
+
+        report += """
+
+        ## Process summary
+
+        - Average CPU: \(String(format: "%.2f", averageCPU))%
+        - Peak CPU: \(String(format: "%.2f", peakCPU))%
+        - Initial memory: \(String(format: "%.2f", initialMemory)) MB
+        - Final memory: \(String(format: "%.2f", finalMemory)) MB
+        - Peak memory: \(String(format: "%.2f", peakMemory)) MB
+        - Memory delta: \(String(format: "%.2f", finalMemory - initialMemory)) MB
+
+        ## Samples
+
+        | Elapsed (s) | CPU (%) | Memory (MB) |
+        | ---: | ---: | ---: |
+        """
+
+        for sample in samples {
+            report +=
+                "\n| \(String(format: "%.0f", sample.elapsedSeconds)) | \(String(format: "%.2f", sample.cpuPercent)) | \(String(format: "%.2f", sample.memoryMB)) |"
+        }
+
+        report += "\n"
+
+        try report.write(
+            to: reportURL,
+            atomically: true,
+            encoding: .utf8
+        )
+
+        return reportURL
     }
 
     private static func makeOutputDirectory(

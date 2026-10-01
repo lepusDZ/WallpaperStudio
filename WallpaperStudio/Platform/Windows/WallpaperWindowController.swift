@@ -154,6 +154,7 @@ final class WallpaperWindowController:
 
         window?.contentView = nil
         window?.close()
+        window = nil
     }
 
     // MARK: - Display Updates

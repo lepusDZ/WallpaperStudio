@@ -1,87 +1,107 @@
 # Wallpaper Studio
 
-Wallpaper Studio is an open-source native dynamic wallpaper engine for macOS, built with Swift and Apple's native frameworks.
+Wallpaper Studio is an open-source native dynamic wallpaper engine for macOS, built with Swift, SwiftUI, AppKit, and AVFoundation.
 
-The project aims to become a high-performance, macOS-native alternative to traditional live-wallpaper utilities, with animated wallpapers, multi-display support, performance-aware playback, and eventually extensible wallpaper formats and community content.
+The goal is a small, maintainable macOS-native engine for animated wallpapers with reliable multi-display behavior, local-first storage, and a path toward additional renderer types later.
 
-> **Status:** Wallpaper Studio is under active development. The repository currently contains only the native macOS application foundation; live wallpaper functionality has not been implemented yet.
+> **Status:** The local-video engine is now in the Phase 2 multi-display gate. The app can import playable local videos, copy them into managed Application Support storage, persist a local library and per-display assignments, restore known displays after relaunch/reconnect, and manage wallpapers from a native library UI. The physical two-monitor reliability/profile gate still needs to be run on macOS hardware before this phase should be considered complete.
 
-## Goals
+## Current architecture
 
-- **Native first** — Swift, SwiftUI, AppKit, AVFoundation, and Metal.
-- **Performance first** — minimize CPU, GPU, memory, and battery usage when wallpapers are not visible.
-- **Local first** — local wallpapers should work without an account, backend, or Steam.
-- **Extensible** — additional wallpaper types should be added without redesigning the application.
-- **Open source** — architecture, implementation decisions, and performance work remain visible and documented.
+Wallpaper Studio deliberately keeps the main responsibilities separate:
 
-## Planned technologies
+- **Views** present the library and connected displays. Wallpaper cells receive plain values and actions; they do not own renderer state.
+- **WallpaperLibrary** owns durable wallpaper metadata and display assignments.
+- **WallpaperLibraryPersistence** stores the library as atomic Codable JSON.
+- **WallpaperStorage** owns filesystem paths and imports media into managed application storage.
+- **WallpaperEngine** owns live per-display sessions and display topology reconciliation.
+- **WallpaperDisplaySession** owns one display's wallpaper window lifecycle.
+- **WallpaperWindowController** owns the desktop-level AppKit window.
+- **VideoWallpaperRenderer** owns AVFoundation playback and looping.
+- **DisplayReconnectMatcher** contains the pure matching rules used to restore returning displays without guessing between ambiguous monitors.
 
-- **Swift / SwiftUI** — application and user interface
-- **AppKit** — desktop-level windows and display integration
-- **AVFoundation** — video wallpaper playback
-- **Metal** — GPU-rendered wallpapers and visual effects
-- **ServiceManagement** — launch-at-login support
-- **Steamworks** — optional Steam Workshop integration in a future Steam distribution
+Managed data lives under:
 
-## Initial direction
+```text
+~/Library/Application Support/WallpaperStudio/
+├── Library/
+├── Thumbnails/
+├── Packages/
+└── Library.json
+```
 
-The first engineering milestone is a proof of concept that hosts a rendering surface in a desktop-level AppKit window while leaving normal macOS desktop interaction unaffected.
+Imported media is copied into `Library/` using a generated wallpaper UUID. The original filename and extension remain metadata in `Library.json`; the app does not depend on a permanent security-scoped URL to the source file.
 
-After that, development will progress toward:
+## Implemented local-video flow
 
-- looping local video wallpapers;
-- multiple-display support;
-- per-display wallpaper selection;
-- sleep, fullscreen, and power-aware playback;
-- local wallpaper storage and thumbnails;
-- menu bar controls and launch at login;
-- Metal-rendered scenes and additional wallpaper formats;
-- optional Steam Workshop integration.
+1. Choose a local movie with the macOS file picker. MP4 and MOV are the formats surfaced in the UI copy, but AVFoundation decides whether the selected asset is actually playable.
+2. Validate that the file exists, is readable, is playable, and contains a video track.
+3. Copy it into managed Application Support storage through a temporary file and move it into place.
+4. Add its metadata to the Codable JSON library.
+5. Apply any library wallpaper to any connected display.
+6. Persist the display identity and wallpaper assignment.
+7. Restore exact display IDs first after relaunch/reconnect, then use an unambiguous hardware fallback based on vendor/model/serial. A missing display keeps a dormant assignment; an unknown display remains unassigned.
+
+## Phase 2 multi-display gate
+
+The following checks are intentionally not marked as completed by source changes alone. Run them on the target Mac before moving on to policy/system-integration work:
+
+- Assign two different videos to the built-in display and LG display and verify independent playback.
+- Quit and relaunch with both displays connected.
+- Quit with the LG disconnected, relaunch on the built-in display, then reconnect the LG and verify its dormant assignment returns without replacing the built-in assignment.
+- If practical, launch with only the external display connected and verify the known assignment is restored.
+- Run the Debug **10-Min Multi-Display** profile while two different wallpapers are active. It writes CPU/memory samples under `~/Documents/WallpaperStudio/Benchmarks/`.
+- Use Instruments/Activity Monitor during the same run to check for sustained memory growth, leaked windows/renderers, unexpected CPU spikes, or playback sessions that survive removal/disconnect/quit.
+- Repeat import/apply/remove and display disconnect/reconnect cycles before treating the phase as reliable.
+
+Lifecycle cleanup explicitly stops display observation, tears down wallpaper windows, detaches AVPlayer layers, disables looping, and removes queued player items during shutdown.
 
 ## Roadmap
 
 ### v0.1 — Desktop proof of concept
 
-- Desktop-level borderless AppKit window
-- Mouse-event passthrough
-- Single-display rendering
-- Looping local video with AVFoundation
-- Initial Spaces and fullscreen behavior testing
+- [x] Desktop-level borderless AppKit window
+- [x] Mouse-event passthrough
+- [x] Single-display rendering
+- [x] Looping local video with AVFoundation
+- [x] Initial Spaces/fullscreen window behavior work
 
 ### v0.2 — Wallpaper engine
 
-- Display discovery
-- One wallpaper surface per display
-- Video scaling modes
-- Local video import
-- Wallpaper persistence
-- Restore selected wallpapers after relaunch
+- [x] Display discovery
+- [x] One wallpaper surface per display
+- [x] Video scaling modes
+- [x] Local video import and AVFoundation validation
+- [x] Managed local media storage
+- [x] Codable wallpaper-library persistence
+- [x] Per-display assignment persistence
+- [x] Returning-display matching and dormant assignments
+- [x] First native local-library UI
+- [ ] Complete the physical Phase 2 multi-display gate above
 
 ### v0.3 — System integration
 
-- Sleep/wake handling
-- Display connect/disconnect handling
-- Fullscreen-aware playback
-- Battery/performance policies
-- Menu bar controls
-- Launch at login
-- Instruments profiling
+- [ ] Sleep/wake handling
+- [ ] Fullscreen-aware playback policies
+- [ ] Battery/performance policies
+- [ ] Menu bar controls
+- [ ] Launch at login
+- [ ] Instruments profiling and policy tuning
 
 ### v0.4 — Local library
 
-- Wallpaper library
-- Thumbnails
-- Metadata
-- Favorites
-- Search and filtering
-- Per-display assignments
+- [ ] Real thumbnails
+- [ ] Editable metadata
+- [ ] Favorites
+- [ ] Search and filtering
+- [ ] Additional library-management polish
 
 ### v0.5 — Extensible rendering
 
-- Shared renderer lifecycle
-- Video renderer
-- Metal renderer
-- Configurable frame-rate policies
+- [ ] Shared renderer lifecycle
+- [x] Video renderer
+- [ ] Metal renderer
+- [ ] Configurable frame-rate policies
 
 ### Later
 
@@ -97,7 +117,7 @@ After that, development will progress toward:
 
 Open `WallpaperStudio.xcodeproj` in Xcode.
 
-The project is intended to be developed with modern macOS SDKs, including macOS 27, while avoiding unnecessary OS-version restrictions unless a feature specifically requires them.
+The project targets modern macOS SDKs and currently uses Swift 6 strict concurrency. Keep new code small and purpose-specific; avoid adding persistence or architecture frameworks when simple Codable/filesystem services are sufficient.
 
 ## License
 

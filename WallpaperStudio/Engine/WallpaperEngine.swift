@@ -99,6 +99,12 @@ final class WallpaperEngine: ObservableObject {
         // temporary uniform benchmark mode.
         uniformVideoOverrideURL = nil
 
+        if wallpaperAssignments[
+            displayID
+        ] == wallpaper {
+            return true
+        }
+
         wallpaperAssignments[
             displayID
         ] = wallpaper
@@ -301,6 +307,18 @@ final class WallpaperEngine: ObservableObject {
 
         Logger.engine.info(
             "Wallpaper engine stopped"
+        )
+    }
+
+    func shutdown() {
+        stop()
+
+        onDisplayTopologyChange = nil
+        displayManager.onTopologyChange = nil
+        displayManager.stop()
+
+        Logger.engine.info(
+            "Wallpaper engine shut down"
         )
     }
 

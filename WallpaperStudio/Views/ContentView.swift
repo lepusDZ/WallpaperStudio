@@ -428,7 +428,12 @@ struct ContentView: View {
                 )
                 .frame(width: 120)
 
-                Button("Cancel Benchmark") {
+                Text(benchmark.statusText)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+
+                Button("Cancel") {
                     benchmark.cancel()
                 }
             } else {
@@ -438,6 +443,11 @@ struct ContentView: View {
 
                 Button("Full Benchmark") {
                     benchmark.runFullSuite()
+                }
+
+                Button("10-Min Multi-Display") {
+                    benchmark
+                        .runMultiDisplayProfile()
                 }
             }
 
@@ -453,7 +463,6 @@ struct ContentView: View {
         }
         .padding(12)
         .background(.regularMaterial)
-        .disabled(benchmark.isRunning)
     }
 
     #endif
