@@ -62,6 +62,36 @@ final class WallpaperLibrary: ObservableObject {
         try commit(nextState)
     }
 
+    @discardableResult
+    func remove(
+        wallpaperID: UUID
+    ) throws -> Wallpaper {
+        var nextState = state
+
+        guard let index =
+            nextState.wallpapers.firstIndex(
+                where: {
+                    $0.id == wallpaperID
+                }
+            )
+        else {
+            throw WallpaperLibraryError.wallpaperNotFound
+        }
+
+        let wallpaper =
+            nextState.wallpapers.remove(
+                at: index
+            )
+
+        nextState.assignments.removeAll {
+            $0.wallpaperID == wallpaperID
+        }
+
+        try commit(nextState)
+
+        return wallpaper
+    }
+
     func assign(
         wallpaperID: UUID,
         to display: DisplayDescriptor

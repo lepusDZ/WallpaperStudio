@@ -7,10 +7,18 @@ struct ContentView: View {
     var engine: WallpaperEngine
 
     @ObservedObject
+    var library: WallpaperLibrary
+
+    @ObservedObject
     var benchmark: DebugPerformanceBenchmark
 
-    let onChooseWallpaper:
-        (DisplayID) -> Void
+    let onImport: () -> Void
+
+    let onApply:
+        (UUID, DisplayID) -> Void
+
+    let onRemove:
+        (UUID) -> Void
 
     let onClearWallpaper:
         (DisplayID) -> Void
@@ -36,488 +44,416 @@ struct ContentView: View {
     private var scalingMode:
         WallpaperScalingMode = .fill
 
+    private let columns = [
+        GridItem(
+            .adaptive(
+                minimum: 230,
+                maximum: 320
+            ),
+            spacing: 16
+        )
+    ]
+
     var body: some View {
-        ScrollView {
-            VStack(spacing: 24) {
-                header
-
-                displayAssignments
-
-                scalingControls
-
-                #if DEBUG
-                lifecycleDebugControls
-                performanceDebugControls
-                #endif
-
-                Text(
-                    "Under active development"
-                )
-                .font(.caption)
-                .foregroundStyle(.tertiary)
+        NavigationSplitView {
+            displaySidebar
+        } detail: {
+            libraryView
+        }
+        .toolbar {
+            ToolbarItem(
+                placement: .primaryAction
+            ) {
+                Button(
+                    action: onImport
+                ) {
+                    Label(
+                        "Import Video",
+                        systemImage: "plus"
+                    )
+                }
+                .keyboardShortcut("i")
             }
-            .frame(
-                maxWidth: .infinity
-            )
-            .padding(40)
+        }
+        .onAppear {
+            scalingMode =
+                engine.scalingMode
         }
     }
 
-    // MARK: - Header
+    // MARK: - Sidebar
 
-    private var header: some View {
-        VStack(spacing: 8) {
-            Image(
-                systemName:
-                    "photo.on.rectangle.angled"
-            )
-            .font(
-                .system(size: 48)
-            )
-            .foregroundStyle(
-                .secondary
-            )
-
-            Text("Wallpaper Studio")
-                .font(.largeTitle)
-                .fontWeight(.semibold)
-
-            Text(
-                "Native dynamic wallpapers for macOS."
-            )
-            .foregroundStyle(
-                .secondary
-            )
-        }
-    }
-
-    // MARK: - Displays
-
-    private var displayAssignments:
+    private var displaySidebar:
         some View {
 
-        GroupBox {
-            VStack(
-                alignment: .leading,
-                spacing: 16
-            ) {
-                Text("Displays")
-                    .font(.headline)
-
+        List {
+            Section("Displays") {
                 if engine.displays.isEmpty {
-                    Text(
-                        "No displays detected."
-                    )
-                    .foregroundStyle(
-                        .secondary
-                    )
+                    Text("No displays detected")
+                        .foregroundStyle(
+                            .secondary
+                        )
                 } else {
                     ForEach(
                         engine.displays
                     ) { display in
-
                         displayRow(
                             display
                         )
                     }
                 }
             }
-            .padding(4)
+
+            Section("Playback") {
+                LabeledContent(
+                    "Engine",
+                    value:
+                        engine.state.rawValue
+                            .capitalized
+                )
+
+                #if DEBUG
+                debugPlaybackControls
+                #endif
+            }
         }
-        .frame(width: 560)
+        .navigationTitle(
+            "Wallpaper Studio"
+        )
+        .navigationSplitViewColumnWidth(
+            min: 220,
+            ideal: 260,
+            max: 320
+        )
     }
 
     private func displayRow(
         _ display: DisplayDescriptor
     ) -> some View {
-
         let wallpaper =
             engine.wallpaperAssignments[
                 display.id
             ]
 
         let isPaused =
-            engine.pausedDisplayIDs
-                .contains(
-                    display.id
-                )
+            engine.pausedDisplayIDs.contains(
+                display.id
+            )
 
         return VStack(
             alignment: .leading,
-            spacing: 10
+            spacing: 5
         ) {
             HStack {
-                VStack(
-                    alignment: .leading,
-                    spacing: 2
-                ) {
-                    Text(
-                        display.name
-                    )
-                    .fontWeight(
-                        .semibold
-                    )
-
-                    Text(
+                Image(
+                    systemName:
                         display.isBuiltIn
-                        ? "Built-in display"
-                        : "External display"
-                    )
-                    .font(.caption)
-                    .foregroundStyle(
-                        .secondary
-                    )
-                }
+                        ? "laptopcomputer"
+                        : "display"
+                )
+                .foregroundStyle(.secondary)
+
+                Text(display.name)
+                    .fontWeight(.medium)
+                    .lineLimit(1)
 
                 Spacer()
 
                 if isPaused {
-                    Text("Paused")
-                        .font(.caption)
-                        .foregroundStyle(
-                            .secondary
-                        )
+                    Image(
+                        systemName: "pause.fill"
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 }
             }
 
-            HStack {
-                Image(
-                    systemName:
-                        "film"
-                )
-                .foregroundStyle(
-                    .secondary
-                )
-
-                Text(
-                    wallpaper?
-                        .displayName
-                    ?? "No wallpaper assigned"
-                )
-                .lineLimit(1)
-                .truncationMode(
-                    .middle
-                )
-                .foregroundStyle(
-                    wallpaper == nil
-                    ? .secondary
-                    : .primary
-                )
-
-                Spacer()
-            }
-
-            HStack {
-                Button {
-                    onChooseWallpaper(
-                        display.id
-                    )
-                } label: {
-                    Label(
-                        wallpaper == nil
-                        ? "Choose Video"
-                        : "Change Video",
-                        systemImage:
-                            "folder"
-                    )
-                }
-
-                if wallpaper != nil {
-                    Button(
-                        role: .destructive
-                    ) {
-                        onClearWallpaper(
-                            display.id
-                        )
-                    } label: {
-                        Label(
-                            "Clear",
-                            systemImage:
-                                "xmark"
-                        )
-                    }
-
-                    Spacer()
-
-                    if engine.state
-                        != .stopped {
-
-                        if isPaused {
-                            Button {
-                                onResumeDisplay(
-                                    display.id
-                                )
-                            } label: {
-                                Label(
-                                    "Resume",
-                                    systemImage:
-                                        "play.fill"
-                                )
-                            }
-                        } else {
-                            Button {
-                                onPauseDisplay(
-                                    display.id
-                                )
-                            } label: {
-                                Label(
-                                    "Pause",
-                                    systemImage:
-                                        "pause.fill"
-                                )
-                            }
+            Text(
+                wallpaper?.title
+                ?? "Unassigned"
+            )
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+        }
+        .contextMenu {
+            if wallpaper != nil {
+                if engine.state
+                    != .stopped {
+                    if isPaused {
+                        Button("Resume") {
+                            onResumeDisplay(
+                                display.id
+                            )
+                        }
+                    } else {
+                        Button("Pause") {
+                            onPauseDisplay(
+                                display.id
+                            )
                         }
                     }
                 }
-            }
 
-            if display.id
-                != engine.displays
-                    .last?.id {
-
-                Divider()
-                    .padding(.top, 4)
-            }
-        }
-        .disabled(
-            benchmark.isRunning
-        )
-    }
-
-    // MARK: - Scaling
-
-    private var scalingControls:
-        some View {
-
-        GroupBox {
-            VStack(
-                alignment: .leading,
-                spacing: 12
-            ) {
-                Text("Scaling Mode")
-                    .font(.headline)
-
-                Picker(
-                    "Scaling Mode",
-                    selection:
-                        $scalingMode
+                Button(
+                    "Clear Wallpaper",
+                    role: .destructive
                 ) {
-                    ForEach(
-                        WallpaperScalingMode
-                            .allCases,
-                        id: \.self
-                    ) { mode in
-
-                        Text(
-                            mode.displayName
-                        )
-                        .tag(mode)
-                    }
-                }
-                .labelsHidden()
-                .pickerStyle(
-                    .segmented
-                )
-                .controlSize(.large)
-                .onChange(
-                    of: scalingMode
-                ) { _, newMode in
-
-                    onScalingModeChange(
-                        newMode
+                    onClearWallpaper(
+                        display.id
                     )
                 }
             }
-            .padding(4)
         }
-        .frame(width: 340)
     }
 
-    // MARK: - Debug Lifecycle
+    // MARK: - Library
+
+    private var libraryView:
+        some View {
+
+        VStack(spacing: 0) {
+            libraryHeader
+
+            Divider()
+
+            if library.wallpapers.isEmpty {
+                emptyLibrary
+            } else {
+                wallpaperGrid
+            }
+
+            #if DEBUG
+            Divider()
+            debugFooter
+            #endif
+        }
+        .navigationTitle("Library")
+    }
+
+    private var libraryHeader:
+        some View {
+
+        HStack {
+            VStack(
+                alignment: .leading,
+                spacing: 4
+            ) {
+                Text("Local Wallpapers")
+                    .font(.title2)
+                    .fontWeight(.semibold)
+
+                Text(
+                    library.wallpapers.count == 1
+                    ? "1 imported wallpaper"
+                    : "\(library.wallpapers.count) imported wallpapers"
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+
+            Spacer()
+
+            Button(
+                action: onImport
+            ) {
+                Label(
+                    "Import",
+                    systemImage: "plus"
+                )
+            }
+        }
+        .padding(20)
+    }
+
+    private var emptyLibrary:
+        some View {
+
+        ContentUnavailableView {
+            Label(
+                "No Wallpapers",
+                systemImage: "film.stack"
+            )
+        } description: {
+            Text(
+                "Import an MP4 or MOV video to add it to your local library."
+            )
+        } actions: {
+            Button(
+                "Import Video",
+                action: onImport
+            )
+        }
+        .frame(
+            maxWidth: .infinity,
+            maxHeight: .infinity
+        )
+    }
+
+    private var wallpaperGrid:
+        some View {
+
+        ScrollView {
+            LazyVGrid(
+                columns: columns,
+                alignment: .leading,
+                spacing: 16
+            ) {
+                ForEach(
+                    library.wallpapers
+                ) { wallpaper in
+                    WallpaperLibraryCell(
+                        wallpaper: wallpaper,
+                        assignedDisplayNames:
+                            assignedDisplayNames(
+                                for: wallpaper.id
+                            ),
+                        displays:
+                            engine.displays,
+                        onApply: {
+                            displayID in
+
+                            onApply(
+                                wallpaper.id,
+                                displayID
+                            )
+                        },
+                        onRemove: {
+                            onRemove(
+                                wallpaper.id
+                            )
+                        }
+                    )
+                }
+            }
+            .padding(20)
+        }
+    }
+
+    private func assignedDisplayNames(
+        for wallpaperID: UUID
+    ) -> [String] {
+        library.assignments
+            .filter {
+                $0.wallpaperID
+                    == wallpaperID
+            }
+            .map {
+                assignment in
+
+                let name =
+                    assignment
+                        .displayIdentity
+                        .name
+
+                return name.isEmpty
+                    ? "Display"
+                    : name
+            }
+    }
+
+    // MARK: - Debug
 
     #if DEBUG
 
-    private var lifecycleDebugControls:
+    private var debugPlaybackControls:
         some View {
 
-        GroupBox {
-            VStack(
-                alignment: .leading,
-                spacing: 12
-            ) {
-                Text(
-                    "Lifecycle Debug"
-                )
-                .font(.headline)
-
-                HStack {
-                    lifecycleButton(
-                        "Start",
-                        systemImage:
-                            "play.fill",
-                        action:
-                            onStart
-                    )
-
-                    lifecycleButton(
-                        "Pause All",
-                        systemImage:
-                            "pause.fill",
-                        action:
-                            onPause
-                    )
-
-                    lifecycleButton(
-                        "Resume All",
-                        systemImage:
-                            "play.circle.fill",
-                        action:
-                            onResume
-                    )
-
-                    lifecycleButton(
-                        "Stop",
-                        systemImage:
-                            "stop.fill",
-                        action:
-                            onStop
-                    )
-                }
-
-                Button {
-                    onLifecycleStressTest()
-                } label: {
-                    Label(
-                        "Run 20x Lifecycle Test",
-                        systemImage:
-                            "arrow.trianglehead.2.clockwise.rotate.90"
-                    )
-                }
-            }
-            .padding(4)
-        }
-        .frame(width: 560)
-        .disabled(
-            benchmark.isRunning
-        )
-    }
-
-    // MARK: - Debug Performance
-
-    private var performanceDebugControls:
-        some View {
-
-        GroupBox {
-            VStack(
-                alignment: .leading,
-                spacing: 12
-            ) {
-                Text(
-                    "Performance Benchmark"
-                )
-                .font(.headline)
-
-                Text(
-                    "~/Library/wallpapers"
-                )
-                .font(.caption)
-                .foregroundStyle(
-                    .secondary
-                )
-
-                if benchmark.isRunning {
-                    ProgressView(
-                        value:
-                            benchmark.progress
-                    )
-
-                    Text(
-                        benchmark.statusText
-                    )
-                    .font(.caption)
-                    .foregroundStyle(
-                        .secondary
-                    )
-
-                    Button(
-                        role: .destructive
-                    ) {
-                        benchmark.cancel()
-                    } label: {
-                        Label(
-                            "Cancel Benchmark",
-                            systemImage:
-                                "xmark.circle"
-                        )
-                    }
-                } else {
-                    HStack {
-                        Button {
-                            benchmark
-                                .runQuickSuite()
-                        } label: {
-                            Label(
-                                "Quick 1-Min Suite",
-                                systemImage:
-                                    "hare"
-                            )
-                        }
-
-                        Button {
-                            benchmark
-                                .runFullSuite()
-                        } label: {
-                            Label(
-                                "Full Day 9 Suite",
-                                systemImage:
-                                    "gauge.with.dots.needle.67percent"
-                            )
-                        }
-                    }
-                }
-
-                if let reportURL =
-                    benchmark.lastReportURL {
-
-                    Divider()
-
-                    Button {
-                        NSWorkspace.shared
-                            .activateFileViewerSelecting(
-                                [
-                                    reportURL
-                                ]
-                            )
-                    } label: {
-                        Label(
-                            "Show Last Report",
-                            systemImage:
-                                "doc.text.magnifyingglass"
-                        )
-                    }
-                }
-            }
-            .padding(4)
-        }
-        .frame(width: 560)
-    }
-
-    private func lifecycleButton(
-        _ title: String,
-        systemImage: String,
-        action:
-            @escaping () -> Void
-    ) -> some View {
-
-        Button(
-            action: action
+        VStack(
+            alignment: .leading,
+            spacing: 8
         ) {
-            Label(
-                title,
-                systemImage:
-                    systemImage
+            HStack {
+                Button(
+                    "Start",
+                    action: onStart
+                )
+
+                Button(
+                    "Pause",
+                    action: onPause
+                )
+
+                Button(
+                    "Resume",
+                    action: onResume
+                )
+
+                Button(
+                    "Stop",
+                    action: onStop
+                )
+            }
+            .buttonStyle(.borderless)
+
+            Button(
+                "Run 20x Lifecycle Test",
+                action: onLifecycleStressTest
             )
+            .buttonStyle(.borderless)
         }
+    }
+
+    private var debugFooter:
+        some View {
+
+        HStack(spacing: 16) {
+            Picker(
+                "Scaling",
+                selection: $scalingMode
+            ) {
+                ForEach(
+                    WallpaperScalingMode
+                        .allCases,
+                    id: \.self
+                ) { mode in
+                    Text(mode.displayName)
+                        .tag(mode)
+                }
+            }
+            .frame(width: 240)
+            .onChange(
+                of: scalingMode
+            ) { _, mode in
+                onScalingModeChange(
+                    mode
+                )
+            }
+
+            Spacer()
+
+            if benchmark.isRunning {
+                ProgressView(
+                    value: benchmark.progress
+                )
+                .frame(width: 120)
+
+                Button("Cancel Benchmark") {
+                    benchmark.cancel()
+                }
+            } else {
+                Button("Quick Benchmark") {
+                    benchmark.runQuickSuite()
+                }
+
+                Button("Full Benchmark") {
+                    benchmark.runFullSuite()
+                }
+            }
+
+            if let reportURL =
+                benchmark.lastReportURL {
+                Button("Show Report") {
+                    NSWorkspace.shared
+                        .activateFileViewerSelecting(
+                            [reportURL]
+                        )
+                }
+            }
+        }
+        .padding(12)
+        .background(.regularMaterial)
+        .disabled(benchmark.isRunning)
     }
 
     #endif

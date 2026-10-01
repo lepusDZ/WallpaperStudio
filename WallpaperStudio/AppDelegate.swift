@@ -85,19 +85,131 @@ final class AppDelegate:
 
     // MARK: - Wallpaper Assignment
 
+    func importWallpaper() {
+        importWallpaper(
+            assignTo: nil
+        )
+    }
+
     func chooseWallpaper(
         for displayID: DisplayID
+    ) {
+        importWallpaper(
+            assignTo: displayID
+        )
+    }
+
+    func applyWallpaper(
+        _ wallpaperID: UUID,
+        to displayID: DisplayID
+    ) {
+        do {
+            guard let wallpaper =
+                wallpaperLibrary.wallpaper(
+                    withID: wallpaperID
+                )
+            else {
+                throw WallpaperLibraryError.wallpaperNotFound
+            }
+
+            guard let display =
+                wallpaperEngine.displays.first(
+                    where: {
+                        $0.id == displayID
+                    }
+                )
+            else {
+                throw WallpaperLibraryError.displayNotFound
+            }
+
+            try wallpaperLibrary.assign(
+                wallpaperID: wallpaperID,
+                to: display
+            )
+
+            guard wallpaperEngine
+                .assignWallpaper(
+                    wallpaper,
+                    to: displayID
+                )
+            else {
+                return
+            }
+
+            if wallpaperEngine.state
+                == .stopped {
+                _ = wallpaperEngine.start()
+            }
+        } catch {
+            presentError(
+                title: "Could Not Apply Wallpaper",
+                message: error.localizedDescription
+            )
+        }
+    }
+
+    func removeWallpaper(
+        _ wallpaperID: UUID
+    ) {
+        do {
+            let wallpaper =
+                try wallpaperLibrary.remove(
+                    wallpaperID: wallpaperID
+                )
+
+            let assignedDisplayIDs =
+                wallpaperEngine
+                    .wallpaperAssignments
+                    .compactMap {
+                        displayID, assignedWallpaper in
+
+                        assignedWallpaper.id == wallpaperID
+                        ? displayID
+                        : nil
+                    }
+
+            for displayID in assignedDisplayIDs {
+                wallpaperEngine.clearWallpaper(
+                    for: displayID
+                )
+            }
+
+            do {
+                try wallpaperStorage.removeAsset(
+                    relativePath:
+                        wallpaper.assetRelativePath
+                )
+            } catch {
+                Logger.storage.error(
+                    "Removed wallpaper metadata but could not delete its managed asset: \(error.localizedDescription, privacy: .public)"
+                )
+            }
+
+            if !wallpaperEngine
+                .hasAnyWallpaperAssignment {
+                wallpaperEngine.stop()
+            }
+        } catch {
+            presentError(
+                title: "Could Not Remove Wallpaper",
+                message: error.localizedDescription
+            )
+        }
+    }
+
+    private func importWallpaper(
+        assignTo displayID: DisplayID?
     ) {
         let panel = NSOpenPanel()
 
         panel.title =
-            "Choose Video Wallpaper"
+            "Import Video Wallpaper"
 
         panel.message =
-            "Choose a local video. MP4 and MOV are recommended; the file is checked with AVFoundation before it is used."
+            "Choose a local video. MP4 and MOV are recommended; the file is checked with AVFoundation before it is imported."
 
         panel.prompt =
-            "Choose"
+            "Import"
 
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
@@ -161,49 +273,23 @@ final class AppDelegate:
                     throw error
                 }
 
-                guard let display =
-                    wallpaperEngine.displays.first(
-                        where: {
-                            $0.id == displayID
-                        }
-                    )
-                else {
-                    throw WallpaperLibraryError.displayNotFound
-                }
-
-                try wallpaperLibrary.assign(
-                    wallpaperID: wallpaper.id,
-                    to: display
-                )
-
-                guard wallpaperEngine
-                    .assignWallpaper(
-                        wallpaper,
+                if let displayID {
+                    applyWallpaper(
+                        wallpaper.id,
                         to: displayID
                     )
-                else {
-                    try? wallpaperLibrary
-                        .clearAssignment(
-                            for: display
-                        )
-                    return
                 }
 
-                if wallpaperEngine.state
-                    == .stopped {
-                    _ = wallpaperEngine.start()
-                }
-
-                Logger.engine.info(
-                    "Imported \(url.lastPathComponent, privacy: .public) into managed storage for display \(displayID.rawValue, privacy: .public)"
+                Logger.storage.info(
+                    "Imported \(url.lastPathComponent, privacy: .public) into managed storage"
                 )
             } catch {
-                Logger.engine.error(
+                Logger.storage.error(
                     "Video import failed: \(error.localizedDescription, privacy: .public)"
                 )
 
                 presentError(
-                    title: "Could Not Use Video",
+                    title: "Could Not Import Video",
                     message: error.localizedDescription
                 )
             }
@@ -233,6 +319,11 @@ final class AppDelegate:
                 .clearWallpaper(
                     for: displayID
                 )
+
+            if !wallpaperEngine
+                .hasAnyWallpaperAssignment {
+                wallpaperEngine.stop()
+            }
         } catch {
             presentError(
                 title: "Could Not Clear Wallpaper",

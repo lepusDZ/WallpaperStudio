@@ -24,15 +24,32 @@ struct WallpaperStudioApp: App {
                 engine:
                     appDelegate
                         .wallpaperEngine,
+                library:
+                    appDelegate
+                        .wallpaperLibrary,
                 benchmark:
                     appDelegate
                         .performanceBenchmark,
-                onChooseWallpaper: {
+                onImport: {
+                    appDelegate
+                        .importWallpaper()
+                },
+                onApply: {
+                    wallpaperID,
                     displayID in
 
                     appDelegate
-                        .chooseWallpaper(
-                            for: displayID
+                        .applyWallpaper(
+                            wallpaperID,
+                            to: displayID
+                        )
+                },
+                onRemove: {
+                    wallpaperID in
+
+                    appDelegate
+                        .removeWallpaper(
+                            wallpaperID
                         )
                 },
                 onClearWallpaper: {
@@ -95,8 +112,8 @@ struct WallpaperStudioApp: App {
             }
         }
         .defaultSize(
-            width: 820,
-            height: 820
+            width: 1040,
+            height: 720
         )
         .restorationBehavior(
             .disabled
