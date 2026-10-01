@@ -10,6 +10,9 @@ final class AppDelegate:
     let wallpaperEngine =
         WallpaperEngine()
 
+    private let videoImportValidator =
+        VideoImportValidator()
+
     lazy var performanceBenchmark =
         DebugPerformanceBenchmark(
             engine: wallpaperEngine
@@ -47,6 +50,9 @@ final class AppDelegate:
         panel.title =
             "Choose Video Wallpaper"
 
+        panel.message =
+            "Choose a local video. MP4 and MOV are recommended; the file is checked with AVFoundation before it is used."
+
         panel.prompt =
             "Choose"
 
@@ -65,23 +71,39 @@ final class AppDelegate:
             return
         }
 
-        let wallpaper =
-            Wallpaper(
-                sourceURL: url
-            )
+        Task {
+            do {
+                try await videoImportValidator
+                    .validate(url)
 
-        guard wallpaperEngine
-            .assignWallpaper(
-                wallpaper,
-                to: displayID
-            )
-        else {
-            return
+                let wallpaper =
+                    Wallpaper(
+                        sourceURL: url
+                    )
+
+                guard wallpaperEngine
+                    .assignWallpaper(
+                        wallpaper,
+                        to: displayID
+                    )
+                else {
+                    return
+                }
+
+                Logger.engine.info(
+                    "Selected \(url.lastPathComponent, privacy: .public) for display \(displayID.rawValue, privacy: .public)"
+                )
+            } catch {
+                Logger.engine.error(
+                    "Video import failed: \(error.localizedDescription, privacy: .public)"
+                )
+
+                presentError(
+                    title: "Could Not Use Video",
+                    message: error.localizedDescription
+                )
+            }
         }
-
-        Logger.engine.info(
-            "Selected \(url.lastPathComponent, privacy: .public) for display \(displayID.rawValue, privacy: .public)"
-        )
     }
 
     func clearWallpaper(
@@ -140,6 +162,22 @@ final class AppDelegate:
             .setScalingMode(
                 mode
             )
+    }
+
+    // MARK: - Errors
+
+    private func presentError(
+        title: String,
+        message: String
+    ) {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = title
+        alert.informativeText = message
+        alert.addButton(
+            withTitle: "OK"
+        )
+        alert.runModal()
     }
 
     // MARK: - Debug

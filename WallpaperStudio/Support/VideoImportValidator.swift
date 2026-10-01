@@ -1,0 +1,87 @@
+import AVFoundation
+import Foundation
+
+struct VideoImportValidator {
+
+    func validate(
+        _ url: URL
+    ) async throws {
+        let isSecurityScoped =
+            url.startAccessingSecurityScopedResource()
+
+        defer {
+            if isSecurityScoped {
+                url.stopAccessingSecurityScopedResource()
+            }
+        }
+
+        guard FileManager.default.fileExists(
+            atPath: url.path
+        ) else {
+            throw VideoImportError.fileNotFound
+        }
+
+        guard FileManager.default.isReadableFile(
+            atPath: url.path
+        ) else {
+            throw VideoImportError.fileNotReadable
+        }
+
+        let asset = AVURLAsset(
+            url: url
+        )
+
+        do {
+            let isPlayable =
+                try await asset.load(
+                    .isPlayable
+                )
+
+            guard isPlayable else {
+                throw VideoImportError.unsupportedVideo
+            }
+
+            let videoTracks =
+                try await asset.loadTracks(
+                    withMediaType: .video
+                )
+
+            guard !videoTracks.isEmpty else {
+                throw VideoImportError.noVideoTrack
+            }
+        } catch let error as VideoImportError {
+            throw error
+        } catch {
+            throw VideoImportError.couldNotReadMedia(
+                error.localizedDescription
+            )
+        }
+    }
+}
+
+enum VideoImportError: LocalizedError {
+    case fileNotFound
+    case fileNotReadable
+    case unsupportedVideo
+    case noVideoTrack
+    case couldNotReadMedia(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .fileNotFound:
+            return "The selected file no longer exists."
+
+        case .fileNotReadable:
+            return "Wallpaper Studio cannot read the selected file."
+
+        case .unsupportedVideo:
+            return "AVFoundation cannot play this video. Try an MP4 or MOV file."
+
+        case .noVideoTrack:
+            return "The selected file does not contain a playable video track."
+
+        case .couldNotReadMedia(let message):
+            return "The selected video could not be opened. \(message)"
+        }
+    }
+}
