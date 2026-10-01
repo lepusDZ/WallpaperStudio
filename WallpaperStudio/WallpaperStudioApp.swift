@@ -75,6 +75,7 @@ struct WallpaperStudioApp: App {
                 )
             }
         }
+        .windowStyle(.hiddenTitleBar)
         .defaultSize(
             width: 1180,
             height: 760

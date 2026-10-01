@@ -116,7 +116,10 @@ struct ContentView: View {
         }
         .padding(.horizontal, WallpaperStudioTheme.contentPadding)
         .padding(.vertical, 22)
-        .background(WallpaperStudioTheme.brandGradient)
+        .background {
+            WallpaperStudioTheme.brandGradient
+                .ignoresSafeArea(.container, edges: .top)
+        }
     }
 
     // MARK: - Library
