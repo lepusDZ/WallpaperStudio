@@ -49,30 +49,6 @@ struct WallpaperStudioApp: App {
                             wallpaperID
                         )
                 },
-                onClearWallpaper: {
-                    displayID in
-
-                    appDelegate
-                        .clearWallpaper(
-                            for: displayID
-                        )
-                },
-                onPauseDisplay: {
-                    displayID in
-
-                    appDelegate
-                        .pauseWallpaper(
-                            on: displayID
-                        )
-                },
-                onResumeDisplay: {
-                    displayID in
-
-                    appDelegate
-                        .resumeWallpaper(
-                            on: displayID
-                        )
-                },
                 onScalingModeChange: {
                     wallpaperID,
                     mode in

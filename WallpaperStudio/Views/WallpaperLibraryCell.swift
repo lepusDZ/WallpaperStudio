@@ -5,185 +5,185 @@ struct WallpaperLibraryCell: View {
 
     let wallpaper: Wallpaper
     let thumbnailURL: URL
-    let assignedDisplayNames: [String]
-    let isSelected: Bool
-    let onSelect: () -> Void
+    let isApplied: Bool
+    let canApply: Bool
+    let onApply: () -> Void
+    let onScalingModeChange: (WallpaperScalingMode) -> Void
+    let onRequestRemove: () -> Void
 
     @State
     private var isHovering = false
 
     var body: some View {
-        Button(
-            action: onSelect
-        ) {
-            VStack(
-                alignment: .leading,
-                spacing: 0
-            ) {
-                thumbnail
+        ZStack(alignment: .topTrailing) {
+            Button(action: onApply) {
+                card
+            }
+            .buttonStyle(.plain)
+            .disabled(!canApply)
 
-                details
-            }
-            .background(
-                Color(
-                    nsColor:
-                        .controlBackgroundColor
-                )
-            )
-            .clipShape(
-                RoundedRectangle(
-                    cornerRadius:
-                        WallpaperStudioTheme
-                            .cardCornerRadius,
-                    style: .continuous
-                )
-            )
-            .overlay {
-                RoundedRectangle(
-                    cornerRadius:
-                        WallpaperStudioTheme
-                            .cardCornerRadius,
-                    style: .continuous
-                )
-                .stroke(
-                    isSelected
-                    ? Color.accentColor
-                    : Color(
-                        nsColor:
-                            .separatorColor
-                    ).opacity(
-                        isHovering
-                        ? 0.9
-                        : 0.55
-                    ),
-                    lineWidth:
-                        isSelected
-                        ? 2
-                        : 1
-                )
-            }
-            .shadow(
-                color: .black.opacity(
-                    isHovering ? 0.10 : 0.04
-                ),
-                radius: isHovering ? 10 : 4,
-                y: isHovering ? 5 : 2
-            )
+            optionsMenu
+                .padding(10)
         }
-        .buttonStyle(.plain)
-        .onHover {
-            hovering in
-
-            withAnimation(
-                .easeOut(duration: 0.12)
-            ) {
+        .onHover { hovering in
+            withAnimation(.easeOut(duration: 0.14)) {
                 isHovering = hovering
             }
         }
-        .accessibilityLabel(
-            wallpaper.title
+        .accessibilityElement(children: .contain)
+    }
+
+    private var card: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            thumbnail
+            details
+        }
+        .background(
+            Color(
+                nsColor: .controlBackgroundColor
+            )
         )
-        .accessibilityHint(
-            "Select wallpaper"
+        .clipShape(
+            RoundedRectangle(
+                cornerRadius:
+                    WallpaperStudioTheme.cardCornerRadius,
+                style: .continuous
+            )
+        )
+        .overlay {
+            RoundedRectangle(
+                cornerRadius:
+                    WallpaperStudioTheme.cardCornerRadius,
+                style: .continuous
+            )
+            .stroke(
+                isApplied
+                    ? WallpaperStudioTheme.brandPrimary
+                    : Color(
+                        nsColor: .separatorColor
+                    ).opacity(isHovering ? 0.85 : 0.45),
+                lineWidth: isApplied ? 2.5 : 1
+            )
+        }
+        .shadow(
+            color: .black.opacity(isHovering ? 0.11 : 0.04),
+            radius: isHovering ? 14 : 5,
+            y: isHovering ? 6 : 2
+        )
+        .scaleEffect(isHovering ? 1.01 : 1)
+        .animation(
+            .easeOut(duration: 0.14),
+            value: isHovering
         )
     }
 
     private var thumbnail: some View {
         ZStack(alignment: .bottomLeading) {
             WallpaperThumbnailView(
-                thumbnailURL:
-                    thumbnailURL
+                thumbnailURL: thumbnailURL
             )
 
             LinearGradient(
                 colors: [
                     .clear,
-                    .black.opacity(0.28)
+                    .black.opacity(0.32)
                 ],
                 startPoint: .center,
                 endPoint: .bottom
             )
 
-            Label(
-                "Video",
-                systemImage: "play.fill"
-            )
-            .font(
-                .caption2.weight(
-                    .semibold
+            if isApplied {
+                Label(
+                    "Applied",
+                    systemImage: "checkmark"
                 )
-            )
-            .foregroundStyle(.white)
-            .padding(
-                .horizontal,
-                8
-            )
-            .padding(
-                .vertical,
-                5
-            )
-            .background(
-                .black.opacity(0.30),
-                in: Capsule()
-            )
-            .padding(10)
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(
+                    WallpaperStudioTheme.brandPrimary.opacity(0.92),
+                    in: Capsule()
+                )
+                .padding(10)
+            }
         }
         .clipShape(
             UnevenRoundedRectangle(
                 topLeadingRadius:
-                    WallpaperStudioTheme
-                        .cardCornerRadius,
+                    WallpaperStudioTheme.cardCornerRadius,
                 bottomLeadingRadius: 0,
                 bottomTrailingRadius: 0,
                 topTrailingRadius:
-                    WallpaperStudioTheme
-                        .cardCornerRadius,
+                    WallpaperStudioTheme.cardCornerRadius,
                 style: .continuous
             )
         )
     }
 
     private var details: some View {
-        VStack(
-            alignment: .leading,
-            spacing: 7
-        ) {
-            Text(wallpaper.title)
-                .font(
-                    .headline.weight(
-                        .semibold
-                    )
-                )
-                .lineLimit(1)
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(wallpaper.title)
+                    .font(.headline.weight(.semibold))
+                    .lineLimit(1)
 
-            HStack(spacing: 6) {
                 Text(
-                    wallpaper
-                        .originalFileExtension
-                        .uppercased()
+                    wallpaper.originalFileExtension.uppercased()
+                    + " Video"
                 )
-
-                if !assignedDisplayNames.isEmpty {
-                    Text("•")
-
-                    Label(
-                        assignmentText,
-                        systemImage: "display"
-                    )
-                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
             }
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .lineLimit(1)
+
+            Spacer(minLength: 8)
+
+            Image(systemName: "play.fill")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(
+                    WallpaperStudioTheme.brandPrimary
+                )
         }
         .padding(12)
     }
 
-    private var assignmentText: String {
-        if assignedDisplayNames.count == 1 {
-            return assignedDisplayNames[0]
-        }
+    private var optionsMenu: some View {
+        Menu {
+            Section("Scaling") {
+                ForEach(
+                    WallpaperScalingMode.allCases,
+                    id: \.self
+                ) { mode in
+                    Button {
+                        onScalingModeChange(mode)
+                    } label: {
+                        if wallpaper.scalingMode == mode {
+                            Label(
+                                mode.displayName,
+                                systemImage: "checkmark"
+                            )
+                        } else {
+                            Text(mode.displayName)
+                        }
+                    }
+                }
+            }
 
-        return "\(assignedDisplayNames.count) displays"
+            Divider()
+
+            Button(
+                "Remove from Library",
+                role: .destructive,
+                action: onRequestRemove
+            )
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(.primary)
+                .frame(width: 28, height: 28)
+                .background(.ultraThinMaterial, in: Circle())
+        }
+        .menuStyle(.borderlessButton)
+        .help("Wallpaper Options")
     }
 }
