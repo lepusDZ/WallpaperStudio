@@ -63,12 +63,13 @@ final class AppDelegate:
         wallpaperEngine
             .startDisplayMonitoring()
 
-        restorePersistedAssignments()
+        wallpaperEngine.onDisplayTopologyChange = {
+            [weak self] _ in
 
-        if wallpaperEngine
-            .hasAnyWallpaperAssignment {
-            _ = wallpaperEngine.start()
+            self?.restorePersistedAssignments()
         }
+
+        restorePersistedAssignments()
     }
 
     func applicationWillTerminate(
@@ -160,9 +161,19 @@ final class AppDelegate:
                     throw error
                 }
 
+                guard let display =
+                    wallpaperEngine.displays.first(
+                        where: {
+                            $0.id == displayID
+                        }
+                    )
+                else {
+                    throw WallpaperLibraryError.displayNotFound
+                }
+
                 try wallpaperLibrary.assign(
                     wallpaperID: wallpaper.id,
-                    to: displayID
+                    to: display
                 )
 
                 guard wallpaperEngine
@@ -173,7 +184,7 @@ final class AppDelegate:
                 else {
                     try? wallpaperLibrary
                         .clearAssignment(
-                            for: displayID
+                            for: display
                         )
                     return
                 }
@@ -203,9 +214,19 @@ final class AppDelegate:
         for displayID: DisplayID
     ) {
         do {
+            guard let display =
+                wallpaperEngine.displays.first(
+                    where: {
+                        $0.id == displayID
+                    }
+                )
+            else {
+                throw WallpaperLibraryError.displayNotFound
+            }
+
             try wallpaperLibrary
                 .clearAssignment(
-                    for: displayID
+                    for: display
                 )
 
             wallpaperEngine
@@ -300,24 +321,20 @@ final class AppDelegate:
     // MARK: - Persistence
 
     private func restorePersistedAssignments() {
-        for assignment in wallpaperLibrary.assignments {
-            let displayID =
-                DisplayID(
-                    rawValue:
-                        assignment.displayID
-                )
+        let matches =
+            DisplayReconnectMatcher.match(
+                assignments:
+                    wallpaperLibrary.assignments,
+                currentDisplays:
+                    wallpaperEngine.displays
+            )
 
-            guard wallpaperEngine.displays
-                .contains(
-                    where: {
-                        $0.id == displayID
-                    }
-                ),
-                let wallpaper =
-                    wallpaperLibrary.wallpaper(
-                        withID:
-                            assignment.wallpaperID
-                    )
+        for match in matches {
+            guard let wallpaper =
+                wallpaperLibrary.wallpaper(
+                    withID:
+                        match.assignment.wallpaperID
+                )
             else {
                 continue
             }
@@ -325,8 +342,26 @@ final class AppDelegate:
             _ = wallpaperEngine
                 .assignWallpaper(
                     wallpaper,
-                    to: displayID
+                    to: match.display.id
                 )
+
+            do {
+                try wallpaperLibrary
+                    .refreshDisplayIdentity(
+                        for: match.assignment,
+                        using: match.display
+                    )
+            } catch {
+                Logger.storage.error(
+                    "Could not refresh display identity: \(error.localizedDescription, privacy: .public)"
+                )
+            }
+        }
+
+        if wallpaperEngine.state
+            == .stopped,
+            wallpaperEngine.hasAnyWallpaperAssignment {
+            _ = wallpaperEngine.start()
         }
     }
 

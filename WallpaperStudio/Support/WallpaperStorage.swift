@@ -76,7 +76,7 @@ struct WallpaperStorage: Sendable {
         try await Task.detached(
             priority: .userInitiated
         ) {
-            try importVideoSynchronously(
+            try self.importVideoSynchronously(
                 from: sourceURL,
                 wallpaperID: wallpaperID
             )

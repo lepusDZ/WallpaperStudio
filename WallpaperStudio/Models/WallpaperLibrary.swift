@@ -64,7 +64,7 @@ final class WallpaperLibrary: ObservableObject {
 
     func assign(
         wallpaperID: UUID,
-        to displayID: DisplayID
+        to display: DisplayDescriptor
     ) throws {
         guard wallpaper(
             withID: wallpaperID
@@ -75,12 +75,18 @@ final class WallpaperLibrary: ObservableObject {
         var nextState = state
 
         nextState.assignments.removeAll {
-            $0.displayID == displayID.rawValue
+            DisplayReconnectMatcher.matches(
+                $0.displayIdentity,
+                display: display
+            )
         }
 
         nextState.assignments.append(
             WallpaperDisplayAssignment(
-                displayID: displayID.rawValue,
+                displayIdentity:
+                    DisplayIdentity(
+                        display: display
+                    ),
                 wallpaperID: wallpaperID
             )
         )
@@ -89,7 +95,7 @@ final class WallpaperLibrary: ObservableObject {
     }
 
     func clearAssignment(
-        for displayID: DisplayID
+        for display: DisplayDescriptor
     ) throws {
         var nextState = state
 
@@ -97,13 +103,46 @@ final class WallpaperLibrary: ObservableObject {
             nextState.assignments.count
 
         nextState.assignments.removeAll {
-            $0.displayID == displayID.rawValue
+            DisplayReconnectMatcher.matches(
+                $0.displayIdentity,
+                display: display
+            )
         }
 
         guard nextState.assignments.count
             != previousCount else {
             return
         }
+
+        try commit(nextState)
+    }
+
+    func refreshDisplayIdentity(
+        for assignment: WallpaperDisplayAssignment,
+        using display: DisplayDescriptor
+    ) throws {
+        let currentIdentity =
+            DisplayIdentity(
+                display: display
+            )
+
+        guard assignment.displayIdentity
+            != currentIdentity else {
+            return
+        }
+
+        var nextState = state
+
+        guard let index =
+            nextState.assignments.firstIndex(
+                of: assignment
+            )
+        else {
+            return
+        }
+
+        nextState.assignments[index]
+            .displayIdentity = currentIdentity
 
         try commit(nextState)
     }
@@ -152,6 +191,7 @@ final class WallpaperLibrary: ObservableObject {
 enum WallpaperLibraryError: LocalizedError {
     case duplicateWallpaperID
     case wallpaperNotFound
+    case displayNotFound
 
     var errorDescription: String? {
         switch self {
@@ -160,6 +200,9 @@ enum WallpaperLibraryError: LocalizedError {
 
         case .wallpaperNotFound:
             return "The selected wallpaper is no longer in the library."
+
+        case .displayNotFound:
+            return "The selected display is no longer connected."
         }
     }
 }

@@ -16,6 +16,9 @@ final class WallpaperEngine: ObservableObject {
     // run the same video on every display without destroying assignments.
     private var uniformVideoOverrideURL: URL?
 
+    var onDisplayTopologyChange:
+        (@MainActor ([DisplayDescriptor]) -> Void)?
+
     @Published
     private(set) var displays:
         [DisplayDescriptor] = []
@@ -384,12 +387,14 @@ final class WallpaperEngine: ObservableObject {
             "Handling display topology change"
         )
 
-        guard state != .stopped else {
-            return
+        if state != .stopped {
+            reconcileSessions(
+                with: change.current
+            )
         }
 
-        reconcileSessions(
-            with: change.current
+        onDisplayTopologyChange?(
+            change.current
         )
     }
 
@@ -421,6 +426,14 @@ final class WallpaperEngine: ObservableObject {
             }
 
             session.stop()
+
+            wallpaperAssignments.removeValue(
+                forKey: displayID
+            )
+
+            pausedDisplayIDs.remove(
+                displayID
+            )
 
             Logger.engine.info(
                 "Removed wallpaper session for disconnected display \(displayID.rawValue, privacy: .public)"

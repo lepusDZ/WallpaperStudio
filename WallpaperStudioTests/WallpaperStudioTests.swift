@@ -545,7 +545,14 @@ struct WallpaperStudioTests {
             wallpapers: [wallpaper],
             assignments: [
                 WallpaperDisplayAssignment(
-                    displayID: "display-a",
+                    displayIdentity:
+                        DisplayIdentity(
+                            persistentID: "display-a",
+                            vendorID: 1,
+                            modelID: 2,
+                            serialNumber: 3,
+                            name: "Display A"
+                        ),
                     wallpaperID: wallpaper.id
                 )
             ]
@@ -610,6 +617,200 @@ struct WallpaperStudioTests {
         #expect(state.assignments.isEmpty)
     }
 
+    // MARK: - Display Reconnection
+
+    @Test
+    func reconnectUsesExactPersistentDisplayIDFirst() {
+        let wallpaperID = UUID()
+
+        let assignment = WallpaperDisplayAssignment(
+            displayIdentity:
+                DisplayIdentity(
+                    persistentID: "lg-stable",
+                    vendorID: 10,
+                    modelID: 20,
+                    serialNumber: 30,
+                    name: "LG UltraFine"
+                ),
+            wallpaperID: wallpaperID
+        )
+
+        let display = makeDisplay(
+            id: "lg-stable",
+            name: "LG UltraFine",
+            x: 1470,
+            vendorID: 999,
+            modelID: 999,
+            serialNumber: 999
+        )
+
+        let matches = DisplayReconnectMatcher.match(
+            assignments: [assignment],
+            currentDisplays: [display]
+        )
+
+        #expect(matches.count == 1)
+        #expect(matches[0].display.id == display.id)
+    }
+
+    @Test
+    func reconnectFallsBackToHardwareIdentity() {
+        let wallpaperID = UUID()
+
+        let assignment = WallpaperDisplayAssignment(
+            displayIdentity:
+                DisplayIdentity(
+                    persistentID: "old-lg-id",
+                    vendorID: 100,
+                    modelID: 200,
+                    serialNumber: 300,
+                    name: "LG UltraFine"
+                ),
+            wallpaperID: wallpaperID
+        )
+
+        let reconnectedLG = makeDisplay(
+            id: "new-lg-id",
+            name: "LG UltraFine",
+            x: 1470,
+            vendorID: 100,
+            modelID: 200,
+            serialNumber: 300
+        )
+
+        let matches = DisplayReconnectMatcher.match(
+            assignments: [assignment],
+            currentDisplays: [reconnectedLG]
+        )
+
+        #expect(matches.count == 1)
+        #expect(matches[0].display.id == reconnectedLG.id)
+    }
+
+    @Test
+    func absentKnownDisplayKeepsDormantAssignmentUnmatched() {
+        let assignment = WallpaperDisplayAssignment(
+            displayIdentity:
+                DisplayIdentity(
+                    persistentID: "known-lg",
+                    vendorID: 100,
+                    modelID: 200,
+                    serialNumber: 300,
+                    name: "LG UltraFine"
+                ),
+            wallpaperID: UUID()
+        )
+
+        let builtIn = makeDisplay(
+            id: "macbook",
+            name: "Built-in Retina Display",
+            x: 0,
+            vendorID: 1,
+            modelID: 2,
+            serialNumber: 3,
+            isBuiltIn: true
+        )
+
+        let matches = DisplayReconnectMatcher.match(
+            assignments: [assignment],
+            currentDisplays: [builtIn]
+        )
+
+        #expect(matches.isEmpty)
+    }
+
+    @Test
+    func unknownDisplayDoesNotReceiveAnotherDisplaysWallpaper() {
+        let assignment = WallpaperDisplayAssignment(
+            displayIdentity:
+                DisplayIdentity(
+                    persistentID: "known-lg",
+                    vendorID: 100,
+                    modelID: 200,
+                    serialNumber: 300,
+                    name: "LG UltraFine"
+                ),
+            wallpaperID: UUID()
+        )
+
+        let unknownDisplay = makeDisplay(
+            id: "projector",
+            name: "Projector",
+            x: 1470,
+            vendorID: 400,
+            modelID: 500,
+            serialNumber: 600
+        )
+
+        let matches = DisplayReconnectMatcher.match(
+            assignments: [assignment],
+            currentDisplays: [unknownDisplay]
+        )
+
+        #expect(matches.isEmpty)
+    }
+
+    @Test
+    func ambiguousFallbackDoesNotGuessBetweenIdenticalDisplays() {
+        let assignment = WallpaperDisplayAssignment(
+            displayIdentity:
+                DisplayIdentity(
+                    persistentID: "old-display-id",
+                    vendorID: 100,
+                    modelID: 200,
+                    serialNumber: 0,
+                    name: "Office Display"
+                ),
+            wallpaperID: UUID()
+        )
+
+        let first = makeDisplay(
+            id: "display-a",
+            name: "Office Display",
+            x: 1470,
+            vendorID: 100,
+            modelID: 200,
+            serialNumber: 0
+        )
+
+        let second = makeDisplay(
+            id: "display-b",
+            name: "Office Display",
+            x: 4030,
+            vendorID: 100,
+            modelID: 200,
+            serialNumber: 0
+        )
+
+        let matches = DisplayReconnectMatcher.match(
+            assignments: [assignment],
+            currentDisplays: [first, second]
+        )
+
+        #expect(matches.isEmpty)
+    }
+
+    @Test
+    func legacyAssignmentDecodeKeepsExactDisplayID() throws {
+        let json = """
+        {
+          "displayID": "legacy-lg-id",
+          "wallpaperID": "11111111-1111-1111-1111-111111111111"
+        }
+        """
+
+        let assignment = try JSONDecoder().decode(
+            WallpaperDisplayAssignment.self,
+            from: Data(json.utf8)
+        )
+
+        #expect(
+            assignment.displayIdentity.persistentID
+                == "legacy-lg-id"
+        )
+        #expect(assignment.displayIdentity.vendorID == 0)
+    }
+
     // MARK: - Helpers
 
     private var testFrame: NSRect {
@@ -643,7 +844,11 @@ struct WallpaperStudioTests {
         y: CGFloat = 0,
         width: CGFloat = 1470,
         height: CGFloat = 956,
-        backingScaleFactor: CGFloat = 2
+        backingScaleFactor: CGFloat = 2,
+        vendorID: UInt32 = 0,
+        modelID: UInt32 = 0,
+        serialNumber: UInt32 = 0,
+        isBuiltIn: Bool = false
     ) -> DisplayDescriptor {
 
         DisplayDescriptor(
@@ -672,7 +877,11 @@ struct WallpaperStudioTests {
             currentRefreshRate: 60,
             minimumRefreshRate: 60,
             maximumRefreshRate: 60,
-            maximumFramesPerSecond: 60
+            maximumFramesPerSecond: 60,
+            vendorID: vendorID,
+            modelID: modelID,
+            serialNumber: serialNumber,
+            isBuiltIn: isBuiltIn
         )
     }
 }

@@ -31,11 +31,29 @@ struct WallpaperLibraryPersistence: Sendable {
             let decoder = JSONDecoder()
             decoder.dateDecodingStrategy = .iso8601
 
-            let state =
+            var state =
                 try decoder.decode(
                     WallpaperLibraryState.self,
                     from: data
                 )
+
+            if state.schemaVersion
+                < WallpaperLibraryState.currentSchemaVersion {
+                state.schemaVersion =
+                    WallpaperLibraryState.currentSchemaVersion
+
+                do {
+                    try save(state)
+
+                    Logger.storage.info(
+                        "Migrated wallpaper library metadata to schema \(WallpaperLibraryState.currentSchemaVersion)"
+                    )
+                } catch {
+                    Logger.storage.error(
+                        "Loaded legacy wallpaper metadata but could not persist the migrated schema: \(error.localizedDescription, privacy: .public)"
+                    )
+                }
+            }
 
             Logger.storage.info(
                 "Loaded wallpaper library metadata with \(state.wallpapers.count) wallpaper(s) and \(state.assignments.count) assignment(s)"
