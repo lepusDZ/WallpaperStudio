@@ -516,6 +516,100 @@ struct WallpaperStudioTests {
         #expect(first < second)
     }
 
+    // MARK: - Library Persistence
+
+    @Test
+    func wallpaperMetadataRoundTripsThroughJSON() throws {
+        let createdAt = Date(
+            timeIntervalSince1970: 1_800_000_000
+        )
+
+        let wallpaper = Wallpaper(
+            id: UUID(
+                uuidString:
+                    "11111111-1111-1111-1111-111111111111"
+            )!,
+            title: "Mountains",
+            assetRelativePath:
+                "Library/11111111-1111-1111-1111-111111111111.mp4",
+            originalFilename:
+                "mountains.mp4",
+            originalFileExtension: "mp4",
+            type: .video,
+            scalingMode: .fit,
+            createdAt: createdAt,
+            updatedAt: createdAt
+        )
+
+        let state = WallpaperLibraryState(
+            wallpapers: [wallpaper],
+            assignments: [
+                WallpaperDisplayAssignment(
+                    displayID: "display-a",
+                    wallpaperID: wallpaper.id
+                )
+            ]
+        )
+
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+
+        let data = try encoder.encode(state)
+        let decoded = try decoder.decode(
+            WallpaperLibraryState.self,
+            from: data
+        )
+
+        #expect(decoded == state)
+    }
+
+    @Test
+    func wallpaperDecodeUsesSchemaDefaults() throws {
+        let json = """
+        {
+          "id": "11111111-1111-1111-1111-111111111111",
+          "title": "Legacy Video",
+          "assetRelativePath": "Library/legacy.mov"
+        }
+        """
+
+        let wallpaper = try JSONDecoder().decode(
+            Wallpaper.self,
+            from: Data(json.utf8)
+        )
+
+        #expect(wallpaper.type == .video)
+        #expect(wallpaper.scalingMode == .fill)
+        #expect(wallpaper.originalFilename == "legacy.mov")
+        #expect(wallpaper.originalFileExtension == "mov")
+        #expect(
+            wallpaper.createdAt
+                == Date(timeIntervalSince1970: 0)
+        )
+        #expect(
+            wallpaper.updatedAt
+                == wallpaper.createdAt
+        )
+    }
+
+    @Test
+    func libraryStateDecodeDefaultsMissingCollections() throws {
+        let state = try JSONDecoder().decode(
+            WallpaperLibraryState.self,
+            from: Data("{}".utf8)
+        )
+
+        #expect(
+            state.schemaVersion
+                == WallpaperLibraryState.currentSchemaVersion
+        )
+        #expect(state.wallpapers.isEmpty)
+        #expect(state.assignments.isEmpty)
+    }
+
     // MARK: - Helpers
 
     private var testFrame: NSRect {

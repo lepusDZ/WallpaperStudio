@@ -1,0 +1,118 @@
+import Foundation
+import OSLog
+
+struct WallpaperLibraryPersistence: Sendable {
+
+    let metadataURL: URL
+
+    init(
+        metadataURL: URL
+    ) {
+        self.metadataURL = metadataURL
+    }
+
+    func load() -> WallpaperLibraryState {
+        let fileManager = FileManager.default
+
+        guard fileManager.fileExists(
+            atPath: metadataURL.path
+        ) else {
+            Logger.storage.info(
+                "Wallpaper library metadata does not exist yet; starting with an empty library"
+            )
+            return WallpaperLibraryState()
+        }
+
+        do {
+            let data = try Data(
+                contentsOf: metadataURL
+            )
+
+            let decoder = JSONDecoder()
+            decoder.dateDecodingStrategy = .iso8601
+
+            let state =
+                try decoder.decode(
+                    WallpaperLibraryState.self,
+                    from: data
+                )
+
+            Logger.storage.info(
+                "Loaded wallpaper library metadata with \(state.wallpapers.count) wallpaper(s) and \(state.assignments.count) assignment(s)"
+            )
+
+            return state
+        } catch {
+            Logger.storage.error(
+                "Wallpaper library metadata is corrupt or unreadable: \(error.localizedDescription, privacy: .public)"
+            )
+
+            quarantineCorruptMetadata()
+
+            return WallpaperLibraryState()
+        }
+    }
+
+    func save(
+        _ state: WallpaperLibraryState
+    ) throws {
+        let directoryURL =
+            metadataURL.deletingLastPathComponent()
+
+        try FileManager.default.createDirectory(
+            at: directoryURL,
+            withIntermediateDirectories: true
+        )
+
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [
+            .prettyPrinted,
+            .sortedKeys
+        ]
+        encoder.dateEncodingStrategy = .iso8601
+
+        let data = try encoder.encode(
+            state
+        )
+
+        try data.write(
+            to: metadataURL,
+            options: .atomic
+        )
+    }
+
+    private func quarantineCorruptMetadata() {
+        let fileManager = FileManager.default
+
+        guard fileManager.fileExists(
+            atPath: metadataURL.path
+        ) else {
+            return
+        }
+
+        let timestamp =
+            Int(Date().timeIntervalSince1970)
+
+        let backupURL =
+            metadataURL
+                .deletingPathExtension()
+                .appendingPathExtension(
+                    "corrupt-\(timestamp).json"
+                )
+
+        do {
+            try fileManager.moveItem(
+                at: metadataURL,
+                to: backupURL
+            )
+
+            Logger.storage.warning(
+                "Moved corrupt wallpaper metadata to \(backupURL.lastPathComponent, privacy: .public)"
+            )
+        } catch {
+            Logger.storage.error(
+                "Could not quarantine corrupt wallpaper metadata: \(error.localizedDescription, privacy: .public)"
+            )
+        }
+    }
+}

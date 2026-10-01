@@ -1,6 +1,6 @@
 import AVFoundation
 
-enum WallpaperScalingMode: String, CaseIterable, Hashable, Sendable {
+enum WallpaperScalingMode: String, Codable, CaseIterable, Hashable, Sendable {
     case fill
     case fit
     case stretch

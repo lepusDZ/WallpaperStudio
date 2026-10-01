@@ -8,6 +8,7 @@ final class AppDelegate:
     NSApplicationDelegate {
 
     let wallpaperStorage: WallpaperStorage
+    let wallpaperLibrary: WallpaperLibrary
     let wallpaperEngine: WallpaperEngine
 
     private let videoImportValidator =
@@ -22,6 +23,13 @@ final class AppDelegate:
         let storage = WallpaperStorage()
 
         wallpaperStorage = storage
+        wallpaperLibrary = WallpaperLibrary(
+            persistence:
+                WallpaperLibraryPersistence(
+                    metadataURL:
+                        storage.metadataURL
+                )
+        )
         wallpaperEngine = WallpaperEngine(
             wallpaperStorage: storage
         )
@@ -50,8 +58,17 @@ final class AppDelegate:
             )
         }
 
+        wallpaperLibrary.load()
+
         wallpaperEngine
             .startDisplayMonitoring()
+
+        restorePersistedAssignments()
+
+        if wallpaperEngine
+            .hasAnyWallpaperAssignment {
+            _ = wallpaperEngine.start()
+        }
     }
 
     func applicationWillTerminate(
@@ -130,18 +147,40 @@ final class AppDelegate:
                         updatedAt: now
                     )
 
+                do {
+                    try wallpaperLibrary.add(
+                        wallpaper
+                    )
+                } catch {
+                    try? wallpaperStorage
+                        .removeAsset(
+                            relativePath:
+                                wallpaper.assetRelativePath
+                        )
+                    throw error
+                }
+
+                try wallpaperLibrary.assign(
+                    wallpaperID: wallpaper.id,
+                    to: displayID
+                )
+
                 guard wallpaperEngine
                     .assignWallpaper(
                         wallpaper,
                         to: displayID
                     )
                 else {
-                    try? wallpaperStorage
-                        .removeAsset(
-                            relativePath:
-                                wallpaper.assetRelativePath
+                    try? wallpaperLibrary
+                        .clearAssignment(
+                            for: displayID
                         )
                     return
+                }
+
+                if wallpaperEngine.state
+                    == .stopped {
+                    _ = wallpaperEngine.start()
                 }
 
                 Logger.engine.info(
@@ -163,10 +202,22 @@ final class AppDelegate:
     func clearWallpaper(
         for displayID: DisplayID
     ) {
-        wallpaperEngine
-            .clearWallpaper(
-                for: displayID
+        do {
+            try wallpaperLibrary
+                .clearAssignment(
+                    for: displayID
+                )
+
+            wallpaperEngine
+                .clearWallpaper(
+                    for: displayID
+                )
+        } catch {
+            presentError(
+                title: "Could Not Clear Wallpaper",
+                message: error.localizedDescription
             )
+        }
     }
 
     // MARK: - Global Controls
@@ -216,6 +267,67 @@ final class AppDelegate:
             .setScalingMode(
                 mode
             )
+
+        let wallpaperIDs =
+            Set(
+                wallpaperEngine
+                    .wallpaperAssignments
+                    .values
+                    .map(\.id)
+            )
+
+        for wallpaperID in wallpaperIDs {
+            do {
+                let wallpaper =
+                    try wallpaperLibrary
+                        .updateScalingMode(
+                            mode,
+                            for: wallpaperID
+                        )
+
+                wallpaperEngine
+                    .updateWallpaper(
+                        wallpaper
+                    )
+            } catch {
+                Logger.storage.error(
+                    "Could not persist scaling mode: \(error.localizedDescription, privacy: .public)"
+                )
+            }
+        }
+    }
+
+    // MARK: - Persistence
+
+    private func restorePersistedAssignments() {
+        for assignment in wallpaperLibrary.assignments {
+            let displayID =
+                DisplayID(
+                    rawValue:
+                        assignment.displayID
+                )
+
+            guard wallpaperEngine.displays
+                .contains(
+                    where: {
+                        $0.id == displayID
+                    }
+                ),
+                let wallpaper =
+                    wallpaperLibrary.wallpaper(
+                        withID:
+                            assignment.wallpaperID
+                    )
+            else {
+                continue
+            }
+
+            _ = wallpaperEngine
+                .assignWallpaper(
+                    wallpaper,
+                    to: displayID
+                )
+        }
     }
 
     // MARK: - Errors

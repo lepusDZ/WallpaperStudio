@@ -25,6 +25,12 @@ struct WallpaperStorage: Sendable {
         )
     }
 
+    var metadataURL: URL {
+        rootURL.appendingPathComponent(
+            "Library.json"
+        )
+    }
+
     init(
         rootURL: URL? = nil
     ) {

@@ -1,6 +1,6 @@
 import Foundation
 
-enum WallpaperType: String, Hashable, Sendable {
+enum WallpaperType: String, Codable, Hashable, Sendable {
     case video
 
     var displayName: String {
@@ -8,7 +8,7 @@ enum WallpaperType: String, Hashable, Sendable {
     }
 }
 
-struct Wallpaper: Identifiable, Hashable, Sendable {
+struct Wallpaper: Identifiable, Codable, Hashable, Sendable {
 
     let id: UUID
     var title: String
@@ -25,5 +25,102 @@ struct Wallpaper: Identifiable, Hashable, Sendable {
 
     var displayName: String {
         title
+    }
+
+    init(
+        id: UUID,
+        title: String,
+        assetRelativePath: String,
+        originalFilename: String,
+        originalFileExtension: String,
+        type: WallpaperType = .video,
+        scalingMode: WallpaperScalingMode = .fill,
+        createdAt: Date,
+        updatedAt: Date
+    ) {
+        self.id = id
+        self.title = title
+        self.assetRelativePath = assetRelativePath
+        self.originalFilename = originalFilename
+        self.originalFileExtension = originalFileExtension
+        self.type = type
+        self.scalingMode = scalingMode
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+    }
+
+    init(
+        from decoder: Decoder
+    ) throws {
+        let container =
+            try decoder.container(
+                keyedBy: CodingKeys.self
+            )
+
+        id = try container.decode(
+            UUID.self,
+            forKey: .id
+        )
+
+        title = try container.decode(
+            String.self,
+            forKey: .title
+        )
+
+        assetRelativePath =
+            try container.decode(
+                String.self,
+                forKey: .assetRelativePath
+            )
+
+        originalFilename =
+            try container.decodeIfPresent(
+                String.self,
+                forKey: .originalFilename
+            )
+            ?? URL(
+                fileURLWithPath:
+                    assetRelativePath
+            ).lastPathComponent
+
+        originalFileExtension =
+            try container.decodeIfPresent(
+                String.self,
+                forKey: .originalFileExtension
+            )
+            ?? URL(
+                fileURLWithPath:
+                    originalFilename
+            ).pathExtension
+
+        type =
+            try container.decodeIfPresent(
+                WallpaperType.self,
+                forKey: .type
+            )
+            ?? .video
+
+        scalingMode =
+            try container.decodeIfPresent(
+                WallpaperScalingMode.self,
+                forKey: .scalingMode
+            )
+            ?? .fill
+
+        let decodedCreatedAt =
+            try container.decodeIfPresent(
+                Date.self,
+                forKey: .createdAt
+            )
+            ?? Date(timeIntervalSince1970: 0)
+
+        createdAt = decodedCreatedAt
+
+        updatedAt =
+            try container.decodeIfPresent(
+                Date.self,
+                forKey: .updatedAt
+            )
+            ?? decodedCreatedAt
     }
 }

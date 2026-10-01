@@ -113,6 +113,32 @@ final class WallpaperEngine: ObservableObject {
         return true
     }
 
+    func updateWallpaper(
+        _ wallpaper: Wallpaper
+    ) {
+        let displayIDs =
+            wallpaperAssignments
+                .compactMap {
+                    displayID, assignedWallpaper in
+
+                    assignedWallpaper.id == wallpaper.id
+                    ? displayID
+                    : nil
+                }
+
+        for displayID in displayIDs {
+            wallpaperAssignments[
+                displayID
+            ] = wallpaper
+
+            displaySessions[
+                displayID
+            ]?.setScalingMode(
+                wallpaper.scalingMode
+            )
+        }
+    }
+
     func clearWallpaper(
         for displayID: DisplayID
     ) {
@@ -540,7 +566,7 @@ final class WallpaperEngine: ObservableObject {
                     display: display,
                     screen: screen,
                     sourceURL: source.url,
-                    scalingMode: scalingMode
+                    scalingMode: source.scalingMode
                 )
 
             displaySessions[
@@ -591,7 +617,8 @@ final class WallpaperEngine: ObservableObject {
             return WallpaperSource(
                 url: uniformVideoOverrideURL,
                 displayName:
-                    uniformVideoOverrideURL.lastPathComponent
+                    uniformVideoOverrideURL.lastPathComponent,
+                scalingMode: scalingMode
             )
         }
 
@@ -607,7 +634,8 @@ final class WallpaperEngine: ObservableObject {
             url: wallpaperStorage.assetURL(
                 for: wallpaper
             ),
-            displayName: wallpaper.displayName
+            displayName: wallpaper.displayName,
+            scalingMode: wallpaper.scalingMode
         )
     }
 }
@@ -615,4 +643,5 @@ final class WallpaperEngine: ObservableObject {
 private struct WallpaperSource {
     let url: URL
     let displayName: String
+    let scalingMode: WallpaperScalingMode
 }
