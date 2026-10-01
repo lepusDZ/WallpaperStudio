@@ -7,13 +7,14 @@ import Cocoa
 final class WallpaperEngine: ObservableObject {
 
     private let displayManager: DisplayManager
+    private let wallpaperStorage: WallpaperStorage
 
     private var displaySessions:
         [DisplayID: WallpaperDisplaySession] = [:]
 
     // Used by the existing performance benchmark so it can temporarily
     // run the same video on every display without destroying assignments.
-    private var uniformWallpaperOverride: Wallpaper?
+    private var uniformVideoOverrideURL: URL?
 
     @Published
     private(set) var displays:
@@ -37,18 +38,20 @@ final class WallpaperEngine: ObservableObject {
     /// Compatibility with the Day 9 benchmark.
     /// Normal app usage should use per-display assignments instead.
     var videoURL: URL? {
-        uniformWallpaperOverride?.sourceURL
+        uniformVideoOverrideURL
     }
 
     var hasAnyWallpaperAssignment: Bool {
-        uniformWallpaperOverride != nil
+        uniformVideoOverrideURL != nil
         || !wallpaperAssignments.isEmpty
     }
 
     init(
-        displayManager: DisplayManager = DisplayManager()
+        displayManager: DisplayManager = DisplayManager(),
+        wallpaperStorage: WallpaperStorage = WallpaperStorage()
     ) {
         self.displayManager = displayManager
+        self.wallpaperStorage = wallpaperStorage
 
         displayManager.onTopologyChange = {
             [weak self] change in
@@ -91,7 +94,7 @@ final class WallpaperEngine: ObservableObject {
 
         // A user-selected per-display assignment takes us out of the
         // temporary uniform benchmark mode.
-        uniformWallpaperOverride = nil
+        uniformVideoOverrideURL = nil
 
         wallpaperAssignments[
             displayID
@@ -113,7 +116,7 @@ final class WallpaperEngine: ObservableObject {
     func clearWallpaper(
         for displayID: DisplayID
     ) {
-        uniformWallpaperOverride = nil
+        uniformVideoOverrideURL = nil
 
         wallpaperAssignments.removeValue(
             forKey: displayID
@@ -151,10 +154,7 @@ final class WallpaperEngine: ObservableObject {
             return false
         }
 
-        uniformWallpaperOverride =
-            Wallpaper(
-                sourceURL: url
-            )
+        uniformVideoOverrideURL = url
 
         Logger.engine.info(
             "Temporary uniform wallpaper set to \(url.lastPathComponent, privacy: .public)"
@@ -168,7 +168,7 @@ final class WallpaperEngine: ObservableObject {
             return
         }
 
-        uniformWallpaperOverride = nil
+        uniformVideoOverrideURL = nil
     }
 
     // MARK: - Global Lifecycle
@@ -423,7 +423,7 @@ final class WallpaperEngine: ObservableObject {
                 continue
             }
 
-            guard effectiveWallpaper(
+            guard effectiveSource(
                 for: display.id
             ) != nil else {
                 continue
@@ -451,7 +451,7 @@ final class WallpaperEngine: ObservableObject {
                 continue
             }
 
-            guard effectiveWallpaper(
+            guard effectiveSource(
                 for: display.id
             ) != nil else {
                 continue
@@ -490,7 +490,7 @@ final class WallpaperEngine: ObservableObject {
                 displayManager.screen(
                     for: displayID
                 ),
-            effectiveWallpaper(
+            effectiveSource(
                 for: displayID
             ) != nil
         else {
@@ -526,8 +526,8 @@ final class WallpaperEngine: ObservableObject {
         globalPlaybackEnabled: Bool,
         individuallyPaused: Bool? = nil
     ) {
-        guard let wallpaper =
-            effectiveWallpaper(
+        guard let source =
+            effectiveSource(
                 for: display.id
             )
         else {
@@ -539,7 +539,7 @@ final class WallpaperEngine: ObservableObject {
                 try WallpaperDisplaySession(
                     display: display,
                     screen: screen,
-                    wallpaper: wallpaper,
+                    sourceURL: source.url,
                     scalingMode: scalingMode
                 )
 
@@ -570,7 +570,7 @@ final class WallpaperEngine: ObservableObject {
                 """
                 Created wallpaper session for \
                 \(display.name, privacy: .public) using \
-                \(wallpaper.displayName, privacy: .public)
+                \(source.displayName, privacy: .public)
                 """
             )
         } catch {
@@ -584,15 +584,35 @@ final class WallpaperEngine: ObservableObject {
         }
     }
 
-    private func effectiveWallpaper(
+    private func effectiveSource(
         for displayID: DisplayID
-    ) -> Wallpaper? {
-        if let uniformWallpaperOverride {
-            return uniformWallpaperOverride
+    ) -> WallpaperSource? {
+        if let uniformVideoOverrideURL {
+            return WallpaperSource(
+                url: uniformVideoOverrideURL,
+                displayName:
+                    uniformVideoOverrideURL.lastPathComponent
+            )
         }
 
-        return wallpaperAssignments[
-            displayID
-        ]
+        guard let wallpaper =
+            wallpaperAssignments[
+                displayID
+            ]
+        else {
+            return nil
+        }
+
+        return WallpaperSource(
+            url: wallpaperStorage.assetURL(
+                for: wallpaper
+            ),
+            displayName: wallpaper.displayName
+        )
     }
+}
+
+private struct WallpaperSource {
+    let url: URL
+    let displayName: String
 }

@@ -7,8 +7,8 @@ final class AppDelegate:
     NSObject,
     NSApplicationDelegate {
 
-    let wallpaperEngine =
-        WallpaperEngine()
+    let wallpaperStorage: WallpaperStorage
+    let wallpaperEngine: WallpaperEngine
 
     private let videoImportValidator =
         VideoImportValidator()
@@ -18,12 +18,37 @@ final class AppDelegate:
             engine: wallpaperEngine
         )
 
+    override init() {
+        let storage = WallpaperStorage()
+
+        wallpaperStorage = storage
+        wallpaperEngine = WallpaperEngine(
+            wallpaperStorage: storage
+        )
+
+        super.init()
+    }
+
     func applicationDidFinishLaunching(
         _ notification: Notification
     ) {
         Logger.app.info(
             "Application finished launching"
         )
+
+        do {
+            try wallpaperStorage
+                .prepareDirectories()
+        } catch {
+            Logger.app.error(
+                "Could not prepare managed storage: \(error.localizedDescription, privacy: .public)"
+            )
+
+            presentError(
+                title: "Storage Error",
+                message: error.localizedDescription
+            )
+        }
 
         wallpaperEngine
             .startDisplayMonitoring()
@@ -76,9 +101,33 @@ final class AppDelegate:
                 try await videoImportValidator
                     .validate(url)
 
+                let wallpaperID = UUID()
+
+                let importedAsset =
+                    try await wallpaperStorage
+                        .importVideo(
+                            from: url,
+                            wallpaperID: wallpaperID
+                        )
+
+                let now = Date()
+
                 let wallpaper =
                     Wallpaper(
-                        sourceURL: url
+                        id: wallpaperID,
+                        title:
+                            url.deletingPathExtension()
+                                .lastPathComponent,
+                        assetRelativePath:
+                            importedAsset.relativePath,
+                        originalFilename:
+                            importedAsset.originalFilename,
+                        originalFileExtension:
+                            importedAsset.originalFileExtension,
+                        type: .video,
+                        scalingMode: .fill,
+                        createdAt: now,
+                        updatedAt: now
                     )
 
                 guard wallpaperEngine
@@ -87,11 +136,16 @@ final class AppDelegate:
                         to: displayID
                     )
                 else {
+                    try? wallpaperStorage
+                        .removeAsset(
+                            relativePath:
+                                wallpaper.assetRelativePath
+                        )
                     return
                 }
 
                 Logger.engine.info(
-                    "Selected \(url.lastPathComponent, privacy: .public) for display \(displayID.rawValue, privacy: .public)"
+                    "Imported \(url.lastPathComponent, privacy: .public) into managed storage for display \(displayID.rawValue, privacy: .public)"
                 )
             } catch {
                 Logger.engine.error(

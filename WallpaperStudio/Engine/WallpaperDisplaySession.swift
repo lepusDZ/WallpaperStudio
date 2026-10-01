@@ -4,7 +4,6 @@ import Cocoa
 final class WallpaperDisplaySession {
 
     private(set) var display: DisplayDescriptor
-    private(set) var wallpaper: Wallpaper
 
     private let windowController: WallpaperWindowController
 
@@ -15,16 +14,15 @@ final class WallpaperDisplaySession {
     init(
         display: DisplayDescriptor,
         screen: NSScreen,
-        wallpaper: Wallpaper,
+        sourceURL: URL,
         scalingMode: WallpaperScalingMode
     ) throws {
         self.display = display
-        self.wallpaper = wallpaper
 
         windowController = try WallpaperWindowController(
             display: display,
             screen: screen,
-            sourceURL: wallpaper.sourceURL,
+            sourceURL: sourceURL,
             scalingMode: scalingMode
         )
     }

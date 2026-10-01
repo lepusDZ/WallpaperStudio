@@ -29,4 +29,9 @@ extension Logger {
         subsystem: subsystem,
         category: "Performance"
     )
+
+    static let storage = Logger(
+        subsystem: subsystem,
+        category: "Storage"
+    )
 }
