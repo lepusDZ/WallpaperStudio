@@ -10,9 +10,14 @@ final class VideoWallpaperRenderer {
 
     // AVPlayerLooper must remain strongly referenced
     // for looping to continue.
-    private let looper: AVPlayerLooper
+    private var looper: AVPlayerLooper?
+    private let templateItem: AVPlayerItem
+    private var preparation: Task<Void, Never>?
+    private var itemObservation: NSKeyValueObservation?
 
-    private var statusObservation: NSKeyValueObservation?
+    var onFailure: ((String) -> Void)?
+    private var observations: [NSKeyValueObservation] = []
+    private var notificationTokens: [NSObjectProtocol] = []
 
     private let sourceName: String
 
@@ -64,21 +69,16 @@ final class VideoWallpaperRenderer {
             player: player
         )
 
-        looper = AVPlayerLooper(
-            player: player,
-            templateItem: playerItem
-        )
-
+        templateItem = playerItem
         self.sourceName = sourceName
-
-        observePlayerStatus()
 
         Logger.rendering.info(
             "Video source configured: \(sourceName, privacy: .public)"
         )
     }
 
-    deinit {
+    isolated deinit {
+        stop()
         Logger.rendering.debug(
             "VideoWallpaperRenderer released: \(self.sourceName, privacy: .public)"
         )
@@ -92,7 +92,33 @@ final class VideoWallpaperRenderer {
             return
         }
 
-        player.play()
+        if looper != nil {
+            player.play()
+            return
+        }
+        guard preparation == nil else { return }
+
+        let asset = templateItem.asset
+        preparation = Task { [weak self] in
+            do {
+                let duration = try await asset.load(.duration)
+                guard duration.isNumeric, duration.seconds > 0 else {
+                    throw VideoImportError.unsupportedVideo
+                }
+                let tracks = try await asset.loadTracks(withMediaType: .video)
+                guard !tracks.isEmpty else { throw VideoImportError.noVideoTrack }
+
+                guard !Task.isCancelled, let self else { return }
+                let loop = AVPlayerLooper(player: self.player, templateItem: self.templateItem)
+                self.looper = loop
+                self.observePlayerStatus(loop)
+                self.preparation = nil
+                self.player.play()
+            } catch {
+                guard !Task.isCancelled else { return }
+                self?.fail(error.localizedDescription)
+            }
+        }
 
         Logger.rendering.info(
             "Playing video: \(self.sourceName, privacy: .public)"
@@ -104,6 +130,8 @@ final class VideoWallpaperRenderer {
             return
         }
 
+        preparation?.cancel()
+        preparation = nil
         player.pause()
 
         Logger.rendering.info(
@@ -118,11 +146,19 @@ final class VideoWallpaperRenderer {
 
         isStopped = true
 
-        statusObservation?.invalidate()
-        statusObservation = nil
+        onFailure = nil
+        observations.forEach { $0.invalidate() }
+        observations.removeAll()
+        notificationTokens.forEach { NotificationCenter.default.removeObserver($0) }
+        notificationTokens.removeAll()
 
+        preparation?.cancel()
+        preparation = nil
         player.pause()
-        looper.disableLooping()
+        itemObservation?.invalidate()
+        itemObservation = nil
+        looper?.disableLooping()
+        looper = nil
         player.removeAllItems()
 
         playerLayer.player = nil
@@ -134,45 +170,63 @@ final class VideoWallpaperRenderer {
 
     // MARK: - Player State
 
-    private func observePlayerStatus() {
-        let observedSourceName = sourceName
+    private func observePlayerStatus(_ loop: AVPlayerLooper) {
+        // AVPlayerLooper plays replicas, so observe the queue's actual item.
+        observations = [
+            player.observe(\.status, options: [.initial, .new]) { @Sendable [weak self] _, _ in
+                Task { @MainActor in
+                    guard let self, self.player.status == .failed else { return }
+                    self.fail(self.player.error?.localizedDescription ?? "Player failed.")
+                }
+            },
+            loop.observe(\.status, options: [.initial, .new]) { @Sendable [weak self] _, _ in
+                Task { @MainActor in
+                    guard let self, let looper = self.looper, looper.status == .failed else { return }
+                    self.fail(looper.error?.localizedDescription ?? "Unable to loop this video.")
+                }
+            },
+            player.observe(\.currentItem, options: [.initial, .new]) { @Sendable [weak self] _, _ in
+                Task { @MainActor in self?.observeCurrentItem() }
+            }
+        ]
 
-        statusObservation = player.observe(
-            \.status,
-            options: [.initial, .new]
-        ) { player, _ in
+        for name in [AVPlayerItem.failedToPlayToEndTimeNotification, AVPlayerItem.playbackStalledNotification] {
+            let token = NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) {
+                [weak self] notification in
+                guard let object = notification.object as? AVPlayerItem else { return }
+                let id = ObjectIdentifier(object)
+                let error = notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error
+                let message = error?.localizedDescription ?? "Local video playback was interrupted."
+                MainActor.assumeIsolated {
+                    guard let self,
+                          self.player.currentItem.map(ObjectIdentifier.init) == id ||
+                          self.looper?.loopingPlayerItems.contains(where: { ObjectIdentifier($0) == id }) == true
+                    else { return }
+                    self.fail(message)
+                }
+            }
+            notificationTokens.append(token)
+        }
+    }
 
-            switch player.status {
-            case .unknown:
-                Logger.rendering.debug(
-                    "Waiting for video: \(observedSourceName, privacy: .public)"
-                )
-
-            case .readyToPlay:
-                Logger.rendering.info(
-                    "Video ready to play: \(observedSourceName, privacy: .public)"
-                )
-
-            case .failed:
-                let errorMessage =
-                    player.error?.localizedDescription
-                    ?? "Unknown playback error"
-
-                Logger.rendering.error(
-                    """
-                    Video playback failed for \
-                    \(observedSourceName, privacy: .public): \
-                    \(errorMessage, privacy: .public)
-                    """
-                )
-
-            @unknown default:
-                Logger.rendering.warning(
-                    "Unknown player status for \(observedSourceName, privacy: .public)"
-                )
+    private func observeCurrentItem() {
+        guard !isStopped else { return }
+        itemObservation = player.currentItem?.observe(\.status, options: [.initial, .new]) {
+            @Sendable [weak self] item, _ in
+            if item.status == .failed {
+                let message = item.error?.localizedDescription ?? "Unable to decode this video."
+                Task { @MainActor in self?.fail(message) }
             }
         }
     }
+
+    private func fail(_ message: String) {
+        guard !isStopped else { return }
+        let report = onFailure
+        stop()
+        report?(message)
+    }
+
 }
 
 enum VideoWallpaperRendererError: LocalizedError {

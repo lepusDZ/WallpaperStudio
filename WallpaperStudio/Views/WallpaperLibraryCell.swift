@@ -6,6 +6,7 @@ struct WallpaperLibraryCell: View {
     let wallpaper: Wallpaper
     let thumbnailURL: URL
     let isApplied: Bool
+    let errorMessage: String?
     let canApply: Bool
     let onApply: () -> Void
     let onScalingModeChange: (WallpaperScalingMode) -> Void
@@ -92,7 +93,7 @@ struct WallpaperLibraryCell: View {
                 endPoint: .bottom
             )
 
-            if isApplied {
+            if isApplied && errorMessage == nil {
                 Label(
                     "Applied",
                     systemImage: "checkmark"
@@ -127,6 +128,13 @@ struct WallpaperLibraryCell: View {
                 Text(wallpaper.title)
                     .font(.headline.weight(.semibold))
                     .lineLimit(1)
+
+                if let errorMessage {
+                    Label(errorMessage, systemImage: "exclamationmark.triangle")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
 
                 Text(
                     wallpaper.originalFileExtension.uppercased()

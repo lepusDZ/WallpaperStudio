@@ -11,6 +11,16 @@ final class WallpaperLibrary: ObservableObject {
     private let persistence:
         WallpaperLibraryPersistence
 
+    @Published private(set) var missingAssetIDs: Set<UUID> = []
+
+    func refreshMissingAssets(in storage: WallpaperStorage) {
+        let missing = Set(wallpapers.compactMap { wallpaper -> UUID? in
+            let path = storage.assetURL(for: wallpaper).path
+            return FileManager.default.isReadableFile(atPath: path) ? nil : wallpaper.id
+        })
+        if missing != missingAssetIDs { missingAssetIDs = missing }
+    }
+
     var wallpapers: [Wallpaper] {
         state.wallpapers
     }

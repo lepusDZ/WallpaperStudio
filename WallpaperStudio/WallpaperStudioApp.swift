@@ -87,6 +87,10 @@ struct WallpaperStudioApp: App {
             .presented
         )
 
+        Settings {
+            PerformanceSettingsView(engine: appDelegate.wallpaperEngine)
+        }
+
         MenuBarExtra(
             "Wallpaper Studio",
             systemImage: "photo.on.rectangle"

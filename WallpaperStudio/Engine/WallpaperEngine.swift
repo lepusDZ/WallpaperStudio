@@ -9,6 +9,11 @@ final class WallpaperEngine: ObservableObject {
     private let displayManager: DisplayManager
     private let wallpaperStorage: WallpaperStorage
 
+    private let systemMonitor = SystemStateMonitor()
+    private let defaults: UserDefaults
+    private static let profilesKey = "performanceProfiles"
+    @Published private(set) var profiles: PerformanceProfiles
+
     private var displaySessions:
         [DisplayID: WallpaperDisplaySession] = [:]
 
@@ -32,16 +37,25 @@ final class WallpaperEngine: ObservableObject {
     private(set) var state: WallpaperEngineState = .stopped
 
 
+    @Published private(set) var playbackErrors: [DisplayID: String] = [:]
+
     var hasAnyWallpaperAssignment: Bool {
         !wallpaperAssignments.isEmpty
     }
 
     init(
         displayManager: DisplayManager = DisplayManager(),
-        wallpaperStorage: WallpaperStorage = WallpaperStorage()
+        wallpaperStorage: WallpaperStorage = WallpaperStorage(),
+        defaults: UserDefaults = .standard
     ) {
         self.displayManager = displayManager
         self.wallpaperStorage = wallpaperStorage
+
+        self.defaults = defaults
+        profiles = defaults.data(forKey: Self.profilesKey)
+            .flatMap { try? JSONDecoder().decode(PerformanceProfiles.self, from: $0) }
+            ?? PerformanceProfiles()
+        systemMonitor.onChange = { [weak self] in self?.refreshPlayback() }
 
         displayManager.onTopologyChange = {
             [weak self] change in
@@ -59,6 +73,7 @@ final class WallpaperEngine: ObservableObject {
     // MARK: - Display Discovery
 
     func startDisplayMonitoring() {
+        systemMonitor.start()
         displayManager.start()
 
         displays = displayManager.displays
@@ -69,7 +84,8 @@ final class WallpaperEngine: ObservableObject {
     @discardableResult
     func assignWallpaper(
         _ wallpaper: Wallpaper,
-        to displayID: DisplayID
+        to displayID: DisplayID,
+        retryFailure: Bool = true
     ) -> Bool {
         guard displays.contains(
             where: {
@@ -86,6 +102,9 @@ final class WallpaperEngine: ObservableObject {
         if wallpaperAssignments[
             displayID
         ] == wallpaper {
+            if retryFailure, state != .stopped, playbackErrors[displayID] != nil {
+                replaceSession(for: displayID)
+            }
             return true
         }
 
@@ -135,6 +154,7 @@ final class WallpaperEngine: ObservableObject {
     func clearWallpaper(
         for displayID: DisplayID
     ) {
+        playbackErrors[displayID] = nil
         wallpaperAssignments.removeValue(
             forKey: displayID
         )
@@ -208,11 +228,7 @@ final class WallpaperEngine: ObservableObject {
 
         state = .paused
 
-        for session in displaySessions.values {
-            session.setGlobalPlaybackEnabled(
-                false
-            )
-        }
+        refreshPlayback()
 
         Logger.engine.info(
             "Wallpaper engine paused"
@@ -226,11 +242,7 @@ final class WallpaperEngine: ObservableObject {
 
         state = .running
 
-        for session in displaySessions.values {
-            session.setGlobalPlaybackEnabled(
-                true
-            )
-        }
+        refreshPlayback()
 
         Logger.engine.info(
             "Wallpaper engine resumed"
@@ -266,6 +278,7 @@ final class WallpaperEngine: ObservableObject {
         onDisplayTopologyChange = nil
         displayManager.onTopologyChange = nil
         displayManager.stop()
+        systemMonitor.stop()
 
         Logger.engine.info(
             "Wallpaper engine shut down"
@@ -277,13 +290,7 @@ final class WallpaperEngine: ObservableObject {
     func pauseDisplay(
         _ displayID: DisplayID
     ) {
-        guard let session =
-            displaySessions[
-                displayID
-            ]
-        else {
-            return
-        }
+        guard wallpaperAssignments[displayID] != nil else { return }
 
         guard pausedDisplayIDs.insert(
             displayID
@@ -291,7 +298,7 @@ final class WallpaperEngine: ObservableObject {
             return
         }
 
-        session.pauseIndependently()
+        displaySessions[displayID]?.setPlaying(false)
 
         Logger.engine.info(
             "Paused wallpaper on display \(displayID.rawValue, privacy: .public)"
@@ -301,25 +308,54 @@ final class WallpaperEngine: ObservableObject {
     func resumeDisplay(
         _ displayID: DisplayID
     ) {
-        guard let session =
-            displaySessions[
-                displayID
-            ]
-        else {
-            return
-        }
-
         guard pausedDisplayIDs.remove(
             displayID
         ) != nil else {
             return
         }
 
-        session.resumeIndependently()
+        displaySessions[displayID]?.setPlaying(policy(for: displayID) != .paused)
 
         Logger.engine.info(
             "Resumed wallpaper on display \(displayID.rawValue, privacy: .public)"
         )
+    }
+
+    func setProfile(_ profile: PerformanceProfile?, for display: DisplayID?) {
+        if let display {
+            profiles.overrides[display.rawValue] = profile
+        } else if let profile {
+            profiles.global = profile
+        }
+        if let data = try? JSONEncoder().encode(profiles) {
+            defaults.set(data, forKey: Self.profilesKey)
+        }
+        refreshPlayback()
+    }
+
+    func restoreDisplayPreferences(from previous: DisplayID, to current: DisplayID) {
+        guard previous != current else { return }
+        if pausedDisplayIDs.remove(previous) != nil {
+            pausedDisplayIDs.insert(current)
+        }
+        if let former = profiles.overrides[previous.rawValue] {
+            let profile = profiles.overrides[current.rawValue] ?? former
+            profiles.overrides[previous.rawValue] = nil
+            setProfile(profile, for: current)
+        }
+        displaySessions[current]?.setPlaying(policy(for: current) != .paused)
+    }
+
+    func policy(for display: DisplayID, enabled: Bool? = nil) -> PerformancePolicy {
+        PerformancePolicy.evaluate(system: systemMonitor.state, profile: profiles.profile(for: display),
+                                   globalPlaybackEnabled: enabled ?? (state == .running),
+                                   displayPaused: pausedDisplayIDs.contains(display))
+    }
+
+    private func refreshPlayback() {
+        for (display, session) in displaySessions {
+            session.setPlaying(policy(for: display) != .paused)
+        }
     }
 
     // MARK: - Topology
@@ -355,7 +391,7 @@ final class WallpaperEngine: ObservableObject {
             )
 
         let disconnectedIDs =
-            displaySessions.keys
+            wallpaperAssignments.keys
                 .filter {
                     !connectedIDs.contains(
                         $0
@@ -363,22 +399,11 @@ final class WallpaperEngine: ObservableObject {
                 }
 
         for displayID in disconnectedIDs {
-            guard let session =
-                displaySessions.removeValue(
-                    forKey: displayID
-                )
-            else {
-                continue
-            }
-
-            session.stop()
+            displaySessions.removeValue(forKey: displayID)?.stop()
+            playbackErrors[displayID] = nil
 
             wallpaperAssignments.removeValue(
                 forKey: displayID
-            )
-
-            pausedDisplayIDs.remove(
-                displayID
             )
 
             Logger.engine.info(
@@ -408,7 +433,7 @@ final class WallpaperEngine: ObservableObject {
                 continue
             }
 
-            guard effectiveSource(
+            guard playbackErrors[display.id] == nil, effectiveSource(
                 for: display.id
             ) != nil else {
                 continue
@@ -482,11 +507,6 @@ final class WallpaperEngine: ObservableObject {
             return
         }
 
-        let wasIndividuallyPaused =
-            pausedDisplayIDs.contains(
-                displayID
-            )
-
         if let oldSession =
             displaySessions.removeValue(
                 forKey: displayID
@@ -499,17 +519,14 @@ final class WallpaperEngine: ObservableObject {
             for: display,
             screen: screen,
             globalPlaybackEnabled:
-                state == .running,
-            individuallyPaused:
-                wasIndividuallyPaused
+                state == .running
         )
     }
 
     private func createSession(
         for display: DisplayDescriptor,
         screen: NSScreen,
-        globalPlaybackEnabled: Bool,
-        individuallyPaused: Bool? = nil
+        globalPlaybackEnabled: Bool
     ) {
         guard let source =
             effectiveSource(
@@ -532,24 +549,13 @@ final class WallpaperEngine: ObservableObject {
                 display.id
             ] = session
 
-            let shouldPauseIndividually =
-                individuallyPaused
-                ?? pausedDisplayIDs.contains(
-                    display.id
-                )
-
-            if shouldPauseIndividually {
-                pausedDisplayIDs.insert(
-                    display.id
-                )
-
-                session.pauseIndependently()
+            playbackErrors[display.id] = nil
+            session.onFailure = { [weak self, weak session] message in
+                guard let self, let session, self.displaySessions[display.id] === session else { return }
+                self.recordFailure(message, display: display)
             }
-
-            session.show(
-                globalPlaybackEnabled:
-                    globalPlaybackEnabled
-            )
+            session.show()
+            session.setPlaying(policy(for: display.id, enabled: globalPlaybackEnabled) != .paused)
 
             Logger.engine.info(
                 """
@@ -559,13 +565,21 @@ final class WallpaperEngine: ObservableObject {
                 """
             )
         } catch {
-            Logger.engine.error(
-                """
-                Failed to create wallpaper session for \
-                \(display.name, privacy: .public): \
-                \(error.localizedDescription, privacy: .public)
-                """
-            )
+            recordFailure(error.localizedDescription, display: display)
+        }
+    }
+
+    private func recordFailure(_ message: String, display: DisplayDescriptor) {
+        displaySessions.removeValue(forKey: display.id)?.stop()
+        playbackErrors[display.id] = "\(display.name): \(message) Reapply to retry or import a new copy."
+        Logger.engine.error("Playback failed on \(display.name, privacy: .public): \(message, privacy: .public). Reapply or reimport the asset.")
+    }
+
+    func assetsDidDisappear(_ ids: Set<UUID>) {
+        for display in displays {
+            guard let wallpaper = wallpaperAssignments[display.id], ids.contains(wallpaper.id),
+                  displaySessions[display.id] != nil else { continue }
+            recordFailure("The managed file for \(wallpaper.displayName) is missing.", display: display)
         }
     }
 

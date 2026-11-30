@@ -7,9 +7,12 @@ final class WallpaperDisplaySession {
 
     private let windowController: WallpaperWindowController
 
-    private var globalPlaybackEnabled = false
+    var onFailure: ((String) -> Void)? {
+        get { windowController.onFailure }
+        set { windowController.onFailure = newValue }
+    }
 
-    private(set) var isIndividuallyPaused = false
+    private var isPlaying = false
 
     init(
         display: DisplayDescriptor,
@@ -29,41 +32,18 @@ final class WallpaperDisplaySession {
 
     // MARK: - Lifecycle
 
-    func show(
-        globalPlaybackEnabled: Bool
-    ) {
-        windowController.showWallpaper(
-            playing: false
-        )
-
-        setGlobalPlaybackEnabled(
-            globalPlaybackEnabled
-        )
+    func show() {
+        windowController.showWallpaper(playing: false)
     }
 
-    func setGlobalPlaybackEnabled(
-        _ enabled: Bool
-    ) {
-        globalPlaybackEnabled = enabled
-        updatePlayback()
-    }
-
-    func pauseIndependently() {
-        guard !isIndividuallyPaused else {
-            return
+    func setPlaying(_ playing: Bool) {
+        guard playing != isPlaying else { return }
+        isPlaying = playing
+        if playing {
+            windowController.resume()
+        } else {
+            windowController.pause()
         }
-
-        isIndividuallyPaused = true
-        updatePlayback()
-    }
-
-    func resumeIndependently() {
-        guard isIndividuallyPaused else {
-            return
-        }
-
-        isIndividuallyPaused = false
-        updatePlayback()
     }
 
     func stop() {
@@ -90,19 +70,5 @@ final class WallpaperDisplaySession {
             display,
             screen: screen
         )
-    }
-
-    // MARK: - Playback
-
-    private func updatePlayback() {
-        let shouldPlay =
-            globalPlaybackEnabled
-            && !isIndividuallyPaused
-
-        if shouldPlay {
-            windowController.resume()
-        } else {
-            windowController.pause()
-        }
     }
 }

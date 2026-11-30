@@ -10,6 +10,11 @@ final class WallpaperWindowController:
     private let videoView:
         VideoWallpaperView
 
+    var onFailure: ((String) -> Void)? {
+        get { videoView.onFailure }
+        set { videoView.onFailure = newValue }
+    }
+
     private var isStopped = false
 
     init(

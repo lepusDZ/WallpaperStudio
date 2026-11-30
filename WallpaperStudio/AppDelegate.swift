@@ -18,6 +18,9 @@ final class AppDelegate:
         VideoThumbnailGenerator()
 
 
+    private var libraryChanges: DispatchSourceFileSystemObject?
+    private var thumbnailTask: Task<Void, Never>?
+
     override init() {
         let storage = WallpaperStorage()
 
@@ -58,9 +61,12 @@ final class AppDelegate:
         }
 
         wallpaperLibrary.load()
+        observeLibraryDirectory()
+        refreshAssetAvailability()
 
-        Task {
+        thumbnailTask = Task {
             await generateMissingThumbnails()
+            guard !Task.isCancelled else { return }
             wallpaperLibrary.load()
         }
 
@@ -76,6 +82,10 @@ final class AppDelegate:
         restorePersistedAssignments()
     }
 
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
+    }
+
     func applicationWillTerminate(
         _ notification: Notification
     ) {
@@ -83,6 +93,10 @@ final class AppDelegate:
             "Wallpaper Studio is terminating"
         )
 
+        libraryChanges?.cancel()
+        libraryChanges = nil
+        thumbnailTask?.cancel()
+        thumbnailTask = nil
         wallpaperEngine.shutdown()
     }
 
@@ -419,10 +433,16 @@ final class AppDelegate:
                 continue
             }
 
+            wallpaperEngine.restoreDisplayPreferences(
+                from: DisplayID(rawValue: match.assignment.displayIdentity.persistentID),
+                to: match.display.id
+            )
+
             _ = wallpaperEngine
                 .assignWallpaper(
                     wallpaper,
-                    to: match.display.id
+                    to: match.display.id,
+                    retryFailure: false
                 )
 
             do {
@@ -446,10 +466,34 @@ final class AppDelegate:
     }
 
 
+    func applicationDidBecomeActive(_ notification: Notification) {
+        refreshAssetAvailability()
+    }
+
+    private func refreshAssetAvailability() {
+        wallpaperLibrary.refreshMissingAssets(in: wallpaperStorage)
+        wallpaperEngine.assetsDidDisappear(wallpaperLibrary.missingAssetIDs)
+    }
+
+    private func observeLibraryDirectory() {
+        let fd = open(wallpaperStorage.libraryURL.path, O_EVTONLY)
+        guard fd >= 0 else { return }
+        let changes = DispatchSource.makeFileSystemObjectSource(
+            fileDescriptor: fd, eventMask: .write, queue: .main
+        )
+        changes.setEventHandler { [weak self] in
+            self?.refreshAssetAvailability()
+        }
+        changes.setCancelHandler { close(fd) }
+        libraryChanges = changes
+        changes.resume()
+    }
+
     // MARK: - Thumbnails
 
     private func generateMissingThumbnails() async {
         for wallpaper in wallpaperLibrary.wallpapers {
+            guard !Task.isCancelled else { return }
             let thumbnailURL =
                 wallpaperStorage.thumbnailURL(
                     for: wallpaper.id

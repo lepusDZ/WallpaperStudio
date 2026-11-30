@@ -127,8 +127,7 @@ final class DisplayManager: NSObject {
             change: change
         )
 
-        if !previous.isEmpty,
-           change.hasChanges {
+        if change.hasChanges {
 
             onTopologyChange?(
                 change

@@ -30,6 +30,28 @@ struct MenuBarControlView: View {
                 controls
             }
 
+            Divider()
+            HStack {
+                Button(engine.state == .paused ? "Resume All" : "Pause All") {
+                    if engine.state == .paused { engine.resume() } else { engine.pause() }
+                }
+                .disabled(engine.state == .stopped)
+                if case .display(let id) = target, engine.wallpaperAssignments[id] != nil {
+                    Button(engine.pausedDisplayIDs.contains(id) ? "Resume Display" : "Pause Display") {
+                        if engine.pausedDisplayIDs.contains(id) {
+                            engine.resumeDisplay(id)
+                        } else {
+                            engine.pauseDisplay(id)
+                        }
+                    }
+                    .disabled(engine.state == .stopped)
+                }
+                Spacer()
+                SettingsLink { Text("Settings…") }
+                Button("Quit") { NSApp.terminate(nil) }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
             footer
         }
         .frame(width: 420)

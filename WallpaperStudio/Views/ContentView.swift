@@ -145,6 +145,7 @@ struct ContentView: View {
                                 wallpaper,
                                 to: target
                             ),
+                            errorMessage: errorMessage(for: wallpaper),
                             canApply: !engine.displays.isEmpty,
                             onApply: {
                                 apply(
@@ -167,6 +168,16 @@ struct ContentView: View {
             }
             .padding(WallpaperStudioTheme.contentPadding)
         }
+    }
+
+    private func errorMessage(for wallpaper: Wallpaper) -> String? {
+        if library.missingAssetIDs.contains(wallpaper.id) {
+            return "Video file missing. Restore the managed file or import a new copy."
+        }
+        return engine.displays.compactMap { display -> String? in
+            guard engine.wallpaperAssignments[display.id]?.id == wallpaper.id else { return nil }
+            return engine.playbackErrors[display.id]
+        }.first
     }
 
     private var libraryHeader: some View {

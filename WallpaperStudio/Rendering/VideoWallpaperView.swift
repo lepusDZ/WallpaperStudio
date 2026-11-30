@@ -7,6 +7,11 @@ final class VideoWallpaperView: NSView {
 
     private let renderer: VideoWallpaperRenderer
 
+    var onFailure: ((String) -> Void)? {
+        get { renderer.onFailure }
+        set { renderer.onFailure = newValue }
+    }
+
     var scalingMode: WallpaperScalingMode {
         didSet {
             guard scalingMode != oldValue else {
