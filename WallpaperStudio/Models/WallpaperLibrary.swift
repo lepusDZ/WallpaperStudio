@@ -36,6 +36,10 @@ final class WallpaperLibrary: ObservableObject {
         state = WallpaperLibraryState()
     }
 
+    @Published private(set) var thumbnailRevision = 0
+
+    func thumbnailsDidRegenerate() { thumbnailRevision += 1 }
+
     func load() {
         state = persistence.load()
     }

@@ -327,6 +327,19 @@ final class WallpaperEngine: ObservableObject {
         } else if let profile {
             profiles.global = profile
         }
+        saveProfiles()
+    }
+
+    // A deliberate change in global settings also covers dormant display overrides.
+    func setLowPowerPreference(_ enabled: Bool) {
+        profiles.global.pauseInLowPowerMode = enabled
+        for key in Array(profiles.overrides.keys) {
+            profiles.overrides[key]?.pauseInLowPowerMode = enabled
+        }
+        saveProfiles()
+    }
+
+    private func saveProfiles() {
         if let data = try? JSONEncoder().encode(profiles) {
             defaults.set(data, forKey: Self.profilesKey)
         }

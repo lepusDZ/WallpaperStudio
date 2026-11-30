@@ -67,7 +67,7 @@ final class AppDelegate:
         thumbnailTask = Task {
             await generateMissingThumbnails()
             guard !Task.isCancelled else { return }
-            wallpaperLibrary.load()
+            wallpaperLibrary.thumbnailsDidRegenerate()
         }
 
         wallpaperEngine
