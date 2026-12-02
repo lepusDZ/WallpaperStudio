@@ -19,6 +19,7 @@ final class AppDelegate:
 
 
     private var libraryChanges: DispatchSourceFileSystemObject?
+    private var thumbnailChanges: DispatchSourceFileSystemObject?
     private var thumbnailTask: Task<Void, Never>?
 
     override init() {
@@ -39,9 +40,20 @@ final class AppDelegate:
         super.init()
     }
 
+    // Session resignation can arrive before didFinishLaunching for an inactive login.
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        guard !isTestHost else { return }
+        wallpaperEngine.startSystemMonitoring()
+    }
+
+    private var isTestHost: Bool {
+        ProcessInfo.processInfo.environment["WALLPAPER_STUDIO_TEST_HOST"] == "1"
+    }
+
     func applicationDidFinishLaunching(
         _ notification: Notification
     ) {
+        guard !isTestHost else { return }
         Logger.app.info(
             "Application finished launching"
         )
@@ -58,16 +70,20 @@ final class AppDelegate:
                 title: "Storage Error",
                 message: error.localizedDescription
             )
+            return
         }
 
         wallpaperLibrary.load()
-        observeLibraryDirectory()
+        libraryChanges = observeDirectory(wallpaperStorage.libraryURL) { [weak self] in
+            self?.refreshAssetAvailability()
+        }
+        thumbnailChanges = observeDirectory(wallpaperStorage.thumbnailsURL) { [weak self] in
+            self?.wallpaperLibrary.thumbnailsDidRegenerate()
+        }
         refreshAssetAvailability()
 
         thumbnailTask = Task {
             await generateMissingThumbnails()
-            guard !Task.isCancelled else { return }
-            wallpaperLibrary.thumbnailsDidRegenerate()
         }
 
         wallpaperEngine
@@ -95,6 +111,8 @@ final class AppDelegate:
 
         libraryChanges?.cancel()
         libraryChanges = nil
+        thumbnailChanges?.cancel()
+        thumbnailChanges = nil
         thumbnailTask?.cancel()
         thumbnailTask = nil
         wallpaperEngine.shutdown()
@@ -184,14 +202,7 @@ final class AppDelegate:
             }
 
             do {
-                try wallpaperStorage.removeAsset(
-                    relativePath:
-                        wallpaper.assetRelativePath
-                )
-
-                try wallpaperStorage.removeThumbnail(
-                    for: wallpaper.id
-                )
+                try wallpaperLibrary.removeFiles(for: wallpaper, in: wallpaperStorage)
             } catch {
                 Logger.storage.error(
                     "Removed wallpaper metadata but could not delete its managed asset: \(error.localizedDescription, privacy: .public)"
@@ -278,7 +289,7 @@ final class AppDelegate:
                         from: wallpaperStorage.assetURL(
                             for: wallpaper
                         ),
-                        to: wallpaperStorage.thumbnailURL(
+                        to: wallpaperStorage.writableThumbnailURL(
                             for: wallpaper.id
                         )
                     )
@@ -288,24 +299,7 @@ final class AppDelegate:
                     )
                 }
 
-                do {
-                    try wallpaperLibrary.add(
-                        wallpaper
-                    )
-                } catch {
-                    try? wallpaperStorage
-                        .removeAsset(
-                            relativePath:
-                                wallpaper.assetRelativePath
-                        )
-
-                    try? wallpaperStorage
-                        .removeThumbnail(
-                            for: wallpaper.id
-                        )
-
-                    throw error
-                }
+                try wallpaperLibrary.finishImport(wallpaper, in: wallpaperStorage)
 
                 if let displayID {
                     applyWallpaper(
@@ -467,6 +461,7 @@ final class AppDelegate:
 
 
     func applicationDidBecomeActive(_ notification: Notification) {
+        guard !isTestHost else { return }
         refreshAssetAvailability()
     }
 
@@ -475,18 +470,16 @@ final class AppDelegate:
         wallpaperEngine.assetsDidDisappear(wallpaperLibrary.missingAssetIDs)
     }
 
-    private func observeLibraryDirectory() {
-        let fd = open(wallpaperStorage.libraryURL.path, O_EVTONLY)
-        guard fd >= 0 else { return }
+    private func observeDirectory(_ url: URL, onWrite: @escaping @MainActor @Sendable () -> Void) -> DispatchSourceFileSystemObject? {
+        let fd = open(url.path, O_EVTONLY)
+        guard fd >= 0 else { return nil }
         let changes = DispatchSource.makeFileSystemObjectSource(
             fileDescriptor: fd, eventMask: .write, queue: .main
         )
-        changes.setEventHandler { [weak self] in
-            self?.refreshAssetAvailability()
-        }
+        changes.setEventHandler { MainActor.assumeIsolated { onWrite() } }
         changes.setCancelHandler { close(fd) }
-        libraryChanges = changes
         changes.resume()
+        return changes
     }
 
     // MARK: - Thumbnails
@@ -494,10 +487,7 @@ final class AppDelegate:
     private func generateMissingThumbnails() async {
         for wallpaper in wallpaperLibrary.wallpapers {
             guard !Task.isCancelled else { return }
-            let thumbnailURL =
-                wallpaperStorage.thumbnailURL(
-                    for: wallpaper.id
-                )
+            guard let thumbnailURL = try? wallpaperStorage.writableThumbnailURL(for: wallpaper.id) else { continue }
 
             guard !FileManager.default.fileExists(
                 atPath: thumbnailURL.path
@@ -512,6 +502,9 @@ final class AppDelegate:
                     ),
                     to: thumbnailURL
                 )
+                if wallpaperLibrary.wallpaper(withID: wallpaper.id) == nil {
+                    try? wallpaperStorage.removeThumbnail(for: wallpaper.id)
+                }
             } catch {
                 Logger.storage.warning(
                     "Could not generate missing thumbnail for \(wallpaper.displayName, privacy: .public): \(error.localizedDescription, privacy: .public)"

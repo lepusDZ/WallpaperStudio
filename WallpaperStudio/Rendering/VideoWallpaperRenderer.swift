@@ -211,11 +211,16 @@ final class VideoWallpaperRenderer {
 
     private func observeCurrentItem() {
         guard !isStopped else { return }
+        itemObservation?.invalidate()
         itemObservation = player.currentItem?.observe(\.status, options: [.initial, .new]) {
             @Sendable [weak self] item, _ in
             if item.status == .failed {
                 let message = item.error?.localizedDescription ?? "Unable to decode this video."
-                Task { @MainActor in self?.fail(message) }
+                let id = ObjectIdentifier(item)
+                Task { @MainActor in
+                    guard let self, self.player.currentItem.map(ObjectIdentifier.init) == id else { return }
+                    self.fail(message)
+                }
             }
         }
     }

@@ -15,7 +15,7 @@ final class WallpaperLibrary: ObservableObject {
 
     func refreshMissingAssets(in storage: WallpaperStorage) {
         let missing = Set(wallpapers.compactMap { wallpaper -> UUID? in
-            let path = storage.assetURL(for: wallpaper).path
+            guard let path = try? storage.assetURL(for: wallpaper).path else { return wallpaper.id }
             return FileManager.default.isReadableFile(atPath: path) ? nil : wallpaper.id
         })
         if missing != missingAssetIDs { missingAssetIDs = missing }
@@ -76,6 +76,18 @@ final class WallpaperLibrary: ObservableObject {
         try commit(nextState)
     }
 
+    /// Called only for a newly copied import. The caller owns its files until metadata commits.
+    func finishImport(_ wallpaper: Wallpaper, in storage: WallpaperStorage) throws {
+        do {
+            try Task.checkCancellation()
+            try add(wallpaper)
+        } catch {
+            try? storage.removeAsset(for: wallpaper)
+            try? storage.removeThumbnail(for: wallpaper.id)
+            throw error
+        }
+    }
+
     @discardableResult
     func remove(
         wallpaperID: UUID
@@ -102,8 +114,20 @@ final class WallpaperLibrary: ObservableObject {
         }
 
         try commit(nextState)
+        missingAssetIDs.remove(wallpaperID)
 
         return wallpaper
+    }
+
+    func removeFiles(for removed: Wallpaper, in storage: WallpaperStorage) throws {
+        // Legacy entries may share a filename. Delete only after the last reference commits.
+        guard wallpaper(withID: removed.id) == nil else { return }
+        try storage.removeThumbnail(for: removed.id)
+        if !wallpapers.contains(where: {
+            $0.assetRelativePath.caseInsensitiveCompare(removed.assetRelativePath) == .orderedSame
+        }) {
+            try storage.removeAsset(for: removed)
+        }
     }
 
     func assign(
@@ -119,10 +143,7 @@ final class WallpaperLibrary: ObservableObject {
         var nextState = state
 
         nextState.assignments.removeAll {
-            DisplayReconnectMatcher.matches(
-                $0.displayIdentity,
-                display: display
-            )
+            $0.displayIdentity.persistentID == display.id.rawValue
         }
 
         nextState.assignments.append(
@@ -147,10 +168,7 @@ final class WallpaperLibrary: ObservableObject {
             nextState.assignments.count
 
         nextState.assignments.removeAll {
-            DisplayReconnectMatcher.matches(
-                $0.displayIdentity,
-                display: display
-            )
+            $0.displayIdentity.persistentID == display.id.rawValue
         }
 
         guard nextState.assignments.count

@@ -4,8 +4,10 @@ import SwiftUI
 /// The player belongs to this inspector only. Window closure can precede SwiftUI teardown.
 struct WallpaperPreview: NSViewRepresentable {
     let url: URL
+    let onWindowClose: () -> Void
 
     final class PlayerView: NSView {
+        var onWindowClose: (() -> Void)?
         let playbackView = AVPlayerView()
 
         override init(frame frameRect: NSRect) {
@@ -31,7 +33,10 @@ struct WallpaperPreview: NSViewRepresentable {
             super.viewWillMove(toWindow: newWindow)
         }
 
-        @objc private func windowClosing(_ notification: Notification) { stopPreview() }
+        @objc private func windowClosing(_ notification: Notification) {
+            stopPreview()
+            onWindowClose?()
+        }
 
         func stopPreview() {
             let player = playbackView.player
@@ -43,6 +48,7 @@ struct WallpaperPreview: NSViewRepresentable {
 
     func makeNSView(context: Context) -> PlayerView {
         let view = PlayerView(frame: .zero)
+        view.onWindowClose = onWindowClose
         let player = AVPlayer(url: url)
         player.isMuted = true
         view.playbackView.player = player
@@ -53,6 +59,7 @@ struct WallpaperPreview: NSViewRepresentable {
     func updateNSView(_ nsView: PlayerView, context: Context) {}
 
     static func dismantleNSView(_ nsView: PlayerView, coordinator: ()) {
+        nsView.onWindowClose = nil
         nsView.stopPreview()
     }
 }

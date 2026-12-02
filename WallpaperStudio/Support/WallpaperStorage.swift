@@ -39,6 +39,28 @@ struct WallpaperStorage: Sendable {
         )
     }
 
+    func writableThumbnailURL(for id: UUID) throws -> URL {
+        let url = thumbnailURL(for: id)
+        try Self.validateFile(url)
+        return url
+    }
+
+    static func rejectLink(_ url: URL) throws {
+        if (try? FileManager.default.destinationOfSymbolicLink(atPath: url.path)) != nil {
+            throw WallpaperStorageError.invalidManagedPath
+        }
+    }
+
+    static func validateFile(_ url: URL) throws {
+        try rejectLink(url.deletingLastPathComponent().deletingLastPathComponent())
+        try rejectLink(url.deletingLastPathComponent())
+        try rejectLink(url)
+        if FileManager.default.fileExists(atPath: url.path),
+           try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile != true {
+            throw WallpaperStorageError.invalidManagedPath
+        }
+    }
+
     init(
         rootURL: URL? = nil
     ) {
@@ -70,6 +92,7 @@ struct WallpaperStorage: Sendable {
             thumbnailsURL,
             packagesURL
         ] {
+            try Self.rejectLink(directory)
             try fileManager.createDirectory(
                 at: directory,
                 withIntermediateDirectories: true
@@ -93,16 +116,24 @@ struct WallpaperStorage: Sendable {
 
     func assetURL(
         for wallpaper: Wallpaper
-    ) -> URL {
-        rootURL.appendingPathComponent(
-            wallpaper.assetRelativePath
-        )
+    ) throws -> URL {
+        let parts = wallpaper.assetRelativePath.components(separatedBy: "/")
+        guard parts.count == 2, parts[0] == "Library", !parts[1].isEmpty,
+              !parts[1].hasPrefix("."), !parts[1].contains("\0")
+        else { throw WallpaperStorageError.invalidManagedPath }
+        let url = libraryURL.appendingPathComponent(parts[1])
+        // Historical libraries can contain ordinary filenames.
+        if let owner = UUID(uuidString: url.deletingPathExtension().lastPathComponent), owner != wallpaper.id {
+            throw WallpaperStorageError.invalidManagedPath
+        }
+        try Self.validateFile(url)
+        return url
     }
 
     func removeThumbnail(
         for wallpaperID: UUID
     ) throws {
-        let url = thumbnailURL(
+        let url = try writableThumbnailURL(
             for: wallpaperID
         )
 
@@ -117,13 +148,8 @@ struct WallpaperStorage: Sendable {
         )
     }
 
-    func removeAsset(
-        relativePath: String
-    ) throws {
-        let url =
-            rootURL.appendingPathComponent(
-                relativePath
-            )
+    func removeAsset(for wallpaper: Wallpaper) throws {
+        let url = try assetURL(for: wallpaper)
 
         guard FileManager.default.fileExists(
             atPath: url.path
@@ -165,6 +191,11 @@ struct WallpaperStorage: Sendable {
             throw WallpaperStorageError.sourceNotReadable
         }
 
+        let source = sourceURL.resolvingSymlinksInPath()
+        guard try source.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
+            throw WallpaperStorageError.sourceNotReadable
+        }
+
         let originalFilename =
             sourceURL.lastPathComponent
 
@@ -182,6 +213,7 @@ struct WallpaperStorage: Sendable {
                 storedFilename
             )
 
+        try Self.validateFile(destinationURL)
         guard !fileManager.fileExists(
             atPath: destinationURL.path
         ) else {
@@ -205,7 +237,7 @@ struct WallpaperStorage: Sendable {
 
         do {
             try fileManager.copyItem(
-                at: sourceURL,
+                at: source,
                 to: temporaryURL
             )
 
@@ -248,6 +280,7 @@ struct ImportedWallpaperAsset: Sendable {
 }
 
 enum WallpaperStorageError: LocalizedError {
+    case invalidManagedPath
     case sourceMissing
     case sourceNotReadable
     case destinationAlreadyExists
@@ -255,6 +288,9 @@ enum WallpaperStorageError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
+        case .invalidManagedPath:
+            return "The library entry does not point to a managed file. Import a new copy."
+
         case .sourceMissing:
             return "The selected video no longer exists."
 

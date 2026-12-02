@@ -15,7 +15,7 @@ struct WallpaperStudioApp: App {
                 onRemove: appDelegate.removeWallpaper,
                 onScalingModeChange: { appDelegate.setScalingMode($1, for: $0) },
                 thumbnailURL: appDelegate.wallpaperStorage.thumbnailURL(for:),
-                assetURL: appDelegate.wallpaperStorage.assetURL(for:)
+                assetURL: { try? appDelegate.wallpaperStorage.assetURL(for: $0) }
             )
         }
         .defaultSize(width: 1050, height: 680)

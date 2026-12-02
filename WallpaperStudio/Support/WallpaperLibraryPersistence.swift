@@ -24,6 +24,7 @@ struct WallpaperLibraryPersistence: Sendable {
         }
 
         do {
+            try validateMetadataLocation()
             let data = try Data(
                 contentsOf: metadataURL
             )
@@ -65,7 +66,7 @@ struct WallpaperLibraryPersistence: Sendable {
                 "Wallpaper library metadata is corrupt or unreadable: \(error.localizedDescription, privacy: .public)"
             )
 
-            quarantineCorruptMetadata()
+            if error is DecodingError { quarantineCorruptMetadata() }
 
             return WallpaperLibraryState()
         }
@@ -74,6 +75,7 @@ struct WallpaperLibraryPersistence: Sendable {
     func save(
         _ state: WallpaperLibraryState
     ) throws {
+        try validateMetadataLocation()
         let directoryURL =
             metadataURL.deletingLastPathComponent()
 
@@ -99,6 +101,11 @@ struct WallpaperLibraryPersistence: Sendable {
         )
     }
 
+    private func validateMetadataLocation() throws {
+        try WallpaperStorage.rejectLink(metadataURL.deletingLastPathComponent())
+        try WallpaperStorage.rejectLink(metadataURL)
+    }
+
     private func quarantineCorruptMetadata() {
         let fileManager = FileManager.default
 
@@ -108,14 +115,13 @@ struct WallpaperLibraryPersistence: Sendable {
             return
         }
 
-        let timestamp =
-            Int(Date().timeIntervalSince1970)
+        let backupID = UUID().uuidString
 
         let backupURL =
             metadataURL
                 .deletingPathExtension()
                 .appendingPathExtension(
-                    "corrupt-\(timestamp).json"
+                    "corrupt-\(backupID).json"
                 )
 
         do {

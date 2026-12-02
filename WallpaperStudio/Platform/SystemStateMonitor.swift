@@ -25,6 +25,8 @@ final class SystemStateMonitor {
         }
         observe(NSWorkspace.screensDidSleepNotification, in: workspace) { $0.state.screensAsleep = true }
         observe(NSWorkspace.screensDidWakeNotification, in: workspace) { $0.state.screensAsleep = false }
+        observe(NSWorkspace.sessionDidResignActiveNotification, in: workspace) { $0.state.sessionInactive = true }
+        observe(NSWorkspace.sessionDidBecomeActiveNotification, in: workspace) { $0.state.sessionInactive = false }
         observe(.NSProcessInfoPowerStateDidChange, in: .default) { $0.refreshPower() }
 
         // The callback is scheduled exclusively on the main run loop.

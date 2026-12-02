@@ -11,78 +11,27 @@ enum DisplayReconnectMatcher {
         assignments: [WallpaperDisplayAssignment],
         currentDisplays: [DisplayDescriptor]
     ) -> [RestoredDisplayAssignment] {
-        var availableDisplays = currentDisplays
-        var matches: [RestoredDisplayAssignment] = []
-
-        for assignment in assignments {
-            guard let index =
-                bestMatchIndex(
-                    for: assignment.displayIdentity,
-                    in: availableDisplays
-                )
-            else {
-                continue
-            }
-
-            let display =
-                availableDisplays.remove(
-                    at: index
-                )
-
-            matches.append(
-                RestoredDisplayAssignment(
-                    assignment: assignment,
-                    display: display
-                )
-            )
+        // A fallback ID includes a transient CG display number. Route it through
+        // hardware matching even when its string happens to be identical.
+        let exact = currentDisplays.compactMap { display -> RestoredDisplayAssignment? in
+            guard !display.id.rawValue.hasPrefix("fallback-"),
+                  let assignment = assignments.first(where: {
+                      $0.displayIdentity.persistentID == display.id.rawValue
+                  }) else { return nil }
+            return RestoredDisplayAssignment(assignment: assignment, display: display)
         }
-
-        return matches
-    }
-
-    static func matches(
-        _ identity: DisplayIdentity,
-        display: DisplayDescriptor
-    ) -> Bool {
-        if identity.persistentID
-            == display.id.rawValue {
-            return true
+        let reserved = Set(exact.map { $0.display.id })
+        let pending = assignments.filter { assignment in
+            !reserved.contains(DisplayID(rawValue: assignment.displayIdentity.persistentID))
         }
-
-        return isHardwareMatch(
-            identity,
-            display: display
-        )
-    }
-
-    private static func bestMatchIndex(
-        for identity: DisplayIdentity,
-        in displays: [DisplayDescriptor]
-    ) -> Int? {
-        if let exactIndex =
-            displays.firstIndex(
-                where: {
-                    $0.id.rawValue
-                        == identity.persistentID
-                }
-            ) {
-
-            return exactIndex
+        let fallback = pending.compactMap { assignment -> RestoredDisplayAssignment? in
+            let candidates = currentDisplays.filter { isHardwareMatch(assignment.displayIdentity, display: $0) }
+            guard candidates.count == 1, let display = candidates.first, !reserved.contains(display.id),
+                  pending.filter({ isHardwareMatch($0.displayIdentity, display: display) }).count == 1
+            else { return nil }
+            return RestoredDisplayAssignment(assignment: assignment, display: display)
         }
-
-        let hardwareMatches =
-            displays.indices.filter {
-                isHardwareMatch(
-                    identity,
-                    display: displays[$0]
-                )
-            }
-
-        guard hardwareMatches.count == 1 else {
-            return nil
-        }
-
-        return hardwareMatches[0]
+        return exact + fallback
     }
 
     private static func isHardwareMatch(
@@ -102,8 +51,7 @@ enum DisplayReconnectMatcher {
                 == display.serialNumber
         }
 
-        return identity.isBuiltIn
-            == display.isBuiltIn
+        return identity.isBuiltIn && display.isBuiltIn
             && !identity.name.isEmpty
             && identity.name == display.name
     }

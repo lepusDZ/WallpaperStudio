@@ -72,8 +72,10 @@ final class WallpaperEngine: ObservableObject {
 
     // MARK: - Display Discovery
 
+    func startSystemMonitoring() { systemMonitor.start() }
+
     func startDisplayMonitoring() {
-        systemMonitor.start()
+        startSystemMonitoring()
         displayManager.start()
 
         displays = displayManager.displays
@@ -102,12 +104,14 @@ final class WallpaperEngine: ObservableObject {
         if wallpaperAssignments[
             displayID
         ] == wallpaper {
-            if retryFailure, state != .stopped, playbackErrors[displayID] != nil {
-                replaceSession(for: displayID)
+            if retryFailure, playbackErrors[displayID] != nil {
+                playbackErrors[displayID] = nil
+                if state != .stopped { replaceSession(for: displayID) }
             }
             return true
         }
 
+        playbackErrors[displayID] = nil
         wallpaperAssignments[
             displayID
         ] = wallpaper
@@ -373,7 +377,7 @@ final class WallpaperEngine: ObservableObject {
 
     // MARK: - Topology
 
-    private func handleTopologyChange(
+    func handleTopologyChange(
         _ change: DisplayTopologyChange
     ) {
         displays = change.current
@@ -382,23 +386,9 @@ final class WallpaperEngine: ObservableObject {
             "Handling display topology change"
         )
 
-        if state != .stopped {
-            reconcileSessions(
-                with: change.current
-            )
-        }
-
-        onDisplayTopologyChange?(
-            change.current
-        )
-    }
-
-    private func reconcileSessions(
-        with currentDisplays: [DisplayDescriptor]
-    ) {
         let connectedIDs =
             Set(
-                currentDisplays.map(
+                change.current.map(
                     \.id
                 )
             )
@@ -424,41 +414,19 @@ final class WallpaperEngine: ObservableObject {
             )
         }
 
-        for display in currentDisplays {
-            guard let screen =
-                displayManager.screen(
-                    for: display.id
-                )
-            else {
-                continue
-            }
-
-            if let session =
-                displaySessions[
-                    display.id
-                ] {
-
-                session.update(
-                    display: display,
-                    screen: screen
-                )
-
-                continue
-            }
-
-            guard playbackErrors[display.id] == nil, effectiveSource(
-                for: display.id
-            ) != nil else {
-                continue
-            }
-
-            createSession(
-                for: display,
-                screen: screen,
-                globalPlaybackEnabled:
-                    state == .running
-            )
+        if state != .stopped {
+            reconcileSessions(with: change.current)
         }
+        onDisplayTopologyChange?(change.current)
+    }
+
+    private func reconcileSessions(with currentDisplays: [DisplayDescriptor]) {
+        for display in currentDisplays {
+            guard let session = displaySessions[display.id],
+                  let screen = displayManager.screen(for: display.id) else { continue }
+            session.update(display: display, screen: screen)
+        }
+        createMissingSessions(for: currentDisplays, globalPlaybackEnabled: state == .running)
     }
 
     // MARK: - Sessions
@@ -474,26 +442,9 @@ final class WallpaperEngine: ObservableObject {
                 continue
             }
 
-            guard effectiveSource(
-                for: display.id
-            ) != nil else {
-                continue
-            }
-
-            guard let screen =
-                displayManager.screen(
-                    for: display.id
-                )
-            else {
-                Logger.display.error(
-                    "Could not resolve NSScreen for \(display.id.rawValue, privacy: .public)"
-                )
-                continue
-            }
-
+            guard playbackErrors[display.id] == nil else { continue }
             createSession(
                 for: display,
-                screen: screen,
                 globalPlaybackEnabled:
                     globalPlaybackEnabled
             )
@@ -508,14 +459,7 @@ final class WallpaperEngine: ObservableObject {
                 where: {
                     $0.id == displayID
                 }
-            ),
-            let screen =
-                displayManager.screen(
-                    for: displayID
-                ),
-            effectiveSource(
-                for: displayID
-            ) != nil
+            )
         else {
             return
         }
@@ -530,7 +474,6 @@ final class WallpaperEngine: ObservableObject {
 
         createSession(
             for: display,
-            screen: screen,
             globalPlaybackEnabled:
                 state == .running
         )
@@ -538,24 +481,22 @@ final class WallpaperEngine: ObservableObject {
 
     private func createSession(
         for display: DisplayDescriptor,
-        screen: NSScreen,
         globalPlaybackEnabled: Bool
     ) {
-        guard let source =
-            effectiveSource(
-                for: display.id
-            )
-        else {
-            return
-        }
+        guard let wallpaper = wallpaperAssignments[display.id] else { return }
 
         do {
+            let url = try wallpaperStorage.assetURL(for: wallpaper)
+            guard FileManager.default.isReadableFile(atPath: url.path) else {
+                throw VideoImportError.fileNotFound
+            }
+            guard let screen = displayManager.screen(for: display.id) else { return }
             let session =
                 try WallpaperDisplaySession(
                     display: display,
                     screen: screen,
-                    sourceURL: source.url,
-                    scalingMode: source.scalingMode
+                    sourceURL: url,
+                    scalingMode: wallpaper.scalingMode
                 )
 
             displaySessions[
@@ -574,7 +515,7 @@ final class WallpaperEngine: ObservableObject {
                 """
                 Created wallpaper session for \
                 \(display.name, privacy: .public) using \
-                \(source.displayName, privacy: .public)
+                \(wallpaper.displayName, privacy: .public)
                 """
             )
         } catch {
@@ -591,34 +532,9 @@ final class WallpaperEngine: ObservableObject {
     func assetsDidDisappear(_ ids: Set<UUID>) {
         for display in displays {
             guard let wallpaper = wallpaperAssignments[display.id], ids.contains(wallpaper.id),
-                  displaySessions[display.id] != nil else { continue }
+                  playbackErrors[display.id] == nil else { continue }
             recordFailure("The managed file for \(wallpaper.displayName) is missing.", display: display)
         }
     }
 
-    private func effectiveSource(
-        for displayID: DisplayID
-    ) -> WallpaperSource? {
-        guard let wallpaper =
-            wallpaperAssignments[
-                displayID
-            ]
-        else {
-            return nil
-        }
-
-        return WallpaperSource(
-            url: wallpaperStorage.assetURL(
-                for: wallpaper
-            ),
-            displayName: wallpaper.displayName,
-            scalingMode: wallpaper.scalingMode
-        )
-    }
-}
-
-private struct WallpaperSource {
-    let url: URL
-    let displayName: String
-    let scalingMode: WallpaperScalingMode
 }

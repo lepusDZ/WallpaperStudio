@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		A10000000000000000000006 /* loop-fixture.mp4 in Resources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000006 /* loop-fixture.mp4 */; };
 		9C4D565F3061D1F50050AC87 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C4D565D3061D1F50050AC87 /* AppDelegate.swift */; };
 		9C4D56603061D1F50050AC87 /* WallpaperStudioApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C4D565E3061D1F50050AC87 /* WallpaperStudioApp.swift */; };
 		A10000000000000000000003 /* WallpaperStudioTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000003 /* WallpaperStudioTests.swift */; };
@@ -23,6 +24,7 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		A20000000000000000000006 /* loop-fixture.mp4 */ = {isa = PBXFileReference; lastKnownFileType = file; path = "loop-fixture.mp4"; sourceTree = "<group>"; };
 		9C4D565D3061D1F50050AC87 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		9C4D565E3061D1F50050AC87 /* WallpaperStudioApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WallpaperStudioApp.swift; sourceTree = "<group>"; };
 		A20000000000000000000003 /* WallpaperStudioTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WallpaperStudioTests.swift; sourceTree = "<group>"; };
@@ -84,6 +86,7 @@
 		A50000000000000000000003 /* WallpaperStudioTests */ = {
 			isa = PBXGroup;
 			children = (
+				A20000000000000000000006 /* loop-fixture.mp4 */,
 				A20000000000000000000003 /* WallpaperStudioTests.swift */,
 			);
 			path = WallpaperStudioTests;
@@ -194,6 +197,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A10000000000000000000006 /* loop-fixture.mp4 in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

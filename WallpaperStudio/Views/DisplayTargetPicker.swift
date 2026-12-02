@@ -9,7 +9,8 @@ enum WallpaperDisplayTarget: Hashable {
         return .display(id)
     }
 
-    func apply(_ wallpaperID: UUID, connected: [DisplayID], using assign: (UUID, DisplayID) -> Void) {
+    func apply(_ wallpaperID: UUID, connected: [DisplayID], presented: [DisplayID], using assign: (UUID, DisplayID) -> Void) {
+        if self == .allDisplays && Set(connected) != Set(presented) { return }
         for id in destinations(in: connected) { assign(wallpaperID, id) }
     }
 

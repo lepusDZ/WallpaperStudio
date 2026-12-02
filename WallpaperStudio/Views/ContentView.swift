@@ -19,12 +19,12 @@ struct ContentView: View {
     let onRemove: (UUID) -> Void
     let onScalingModeChange: (UUID, WallpaperScalingMode) -> Void
     let thumbnailURL: (UUID) -> URL
-    let assetURL: (Wallpaper) -> URL
+    let assetURL: (Wallpaper) -> URL?
 
     @State private var selection = LibrarySelection()
     @State private var query = ""
     @State private var sortByName = false
-    @SceneStorage("studio.showInspector") private var showInspector = true
+    @AppStorage("studio.showInspector") private var showInspector = true
     @State private var showDisplays = false
     @State private var requestedDisplay: DisplayDescriptor?
     @State private var pendingRemoval: Wallpaper?
@@ -145,9 +145,12 @@ struct ContentView: View {
         let displays = assignedDisplays(wallpaper)
         return ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                if selection.previewID == wallpaper.id && !missing {
+                if selection.previewID == wallpaper.id, !missing, let url = assetURL(wallpaper) {
                     Color.black.aspectRatio(16.0 / 9, contentMode: .fit)
-                        .overlay { WallpaperPreview(url: assetURL(wallpaper)).id(wallpaper.id) }
+                        .overlay {
+                            WallpaperPreview(url: url) { selection.previewID = nil }
+                                .id(wallpaper.id)
+                        }
                     Button("Close Preview") { selection.previewID = nil }
                 } else {
                     Button {
@@ -221,7 +224,7 @@ struct ContentView: View {
                     Button(display.name) { apply(wallpaper, to: .display(display.id)) }
                 }
                 Divider()
-                Button("All Displays") { apply(wallpaper, to: .allDisplays) }
+                Button("All Displays") { apply(wallpaper, to: .allDisplays, presented: ids) }
             } label: {
                 Text("Set Wallpaper").frame(maxWidth: .infinity)
             }
@@ -236,8 +239,8 @@ struct ContentView: View {
         .buttonStyle(.borderedProminent).controlSize(.large)
     }
 
-    private func apply(_ wallpaper: Wallpaper, to target: WallpaperDisplayTarget) {
-        target.apply(wallpaper.id, connected: engine.displays.map(\.id), using: onApply)
+    private func apply(_ wallpaper: Wallpaper, to target: WallpaperDisplayTarget, presented: [DisplayID] = []) {
+        target.apply(wallpaper.id, connected: engine.displays.map(\.id), presented: presented, using: onApply)
         requestedDisplay = nil
     }
 

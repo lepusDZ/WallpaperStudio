@@ -1,6 +1,7 @@
 struct SystemState: Equatable, Sendable {
     var systemAsleep = false
     var screensAsleep = false
+    var sessionInactive = false
     var onBattery = false
     var lowPowerMode = false
 }
@@ -35,7 +36,7 @@ enum PerformancePolicy: Equatable, Sendable {
     static func evaluate(system: SystemState, profile: PerformanceProfile,
                          globalPlaybackEnabled: Bool, displayPaused: Bool) -> Self {
         guard globalPlaybackEnabled, !displayPaused, !system.systemAsleep,
-              !system.screensAsleep, !(system.lowPowerMode && profile.pauseInLowPowerMode)
+              !system.screensAsleep, !system.sessionInactive, !(system.lowPowerMode && profile.pauseInLowPowerMode)
         else { return .paused }
 
         if system.lowPowerMode {

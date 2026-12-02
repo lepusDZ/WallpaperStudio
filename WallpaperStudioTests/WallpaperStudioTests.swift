@@ -10,16 +10,17 @@ struct WallpaperStudioTests {
     // MARK: - Wallpaper Engine
 
     @Test
-    func engineStartsStoppedWithoutVideo() {
-        let engine = WallpaperEngine()
+    func engineStartsStoppedWithoutVideo() throws {
+        let engine = try isolatedEngine()
 
         #expect(engine.state == .stopped)
         #expect(engine.hasAnyWallpaperAssignment == false)
     }
 
     @Test
-    func engineCannotStartWithoutVideo() {
-        let engine = WallpaperEngine()
+    func engineCannotStartWithoutVideo() throws {
+        let engine = try isolatedEngine()
+        defer { engine.shutdown() }
 
         let started = engine.start()
 
@@ -31,10 +32,8 @@ struct WallpaperStudioTests {
 
     @Test
     func rendererRejectsMissingVideoFile() {
-        let missingURL = URL(
-            fileURLWithPath:
-                "/tmp/wallpaper-studio-file-that-does-not-exist.mp4"
-        )
+        let missingURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString).appendingPathExtension("mp4")
 
         #expect(
             throws: VideoWallpaperRendererError.self
@@ -806,6 +805,336 @@ struct WallpaperStudioTests {
                 == "legacy-lg-id"
         )
         #expect(assignment.displayIdentity.vendorID == 0)
+    }
+
+    @Test
+    func powerPolicyProfilesAndCaps() {
+        let a = DisplayID(rawValue: "a"), b = DisplayID(rawValue: "b")
+        var profiles = PerformanceProfiles()
+        profiles.overrides[a.rawValue] = PerformanceProfile(frameRate: .fps20, pauseInLowPowerMode: true)
+        func result(_ state: SystemState, _ display: DisplayID) -> PerformancePolicy {
+            .evaluate(system: state, profile: profiles.profile(for: display),
+                      globalPlaybackEnabled: true, displayPaused: false)
+        }
+        #expect(result(SystemState(), b) == .active(.source))
+        #expect(result(SystemState(onBattery: true), b) == .reduced(.fps30))
+        #expect(result(SystemState(onBattery: true), a) == .reduced(.fps20))
+        #expect(result(SystemState(lowPowerMode: true), a) == .paused)
+        #expect(result(SystemState(onBattery: true, lowPowerMode: true), b) == .reduced(.fps15))
+        profiles.global.frameRate = .fps60
+        #expect(result(SystemState(), b) == .active(.fps60))
+        #expect(result(SystemState(onBattery: true), b) == .reduced(.fps30))
+        profiles.global.frameRate = .fps15
+        #expect(result(SystemState(onBattery: true), b) == .reduced(.fps15))
+    }
+
+    @Test
+    func suspensionReasonsRecoverIndependently() {
+        var state = SystemState(systemAsleep: true, screensAsleep: true, sessionInactive: true)
+        func policy(enabled: Bool = true, paused: Bool = false) -> PerformancePolicy {
+            .evaluate(system: state, profile: PerformanceProfile(), globalPlaybackEnabled: enabled, displayPaused: paused)
+        }
+        #expect(policy() == .paused)
+        state.sessionInactive = false
+        state.screensAsleep = false
+        #expect(policy() == .paused)
+        state.systemAsleep = false
+        state.screensAsleep = true
+        #expect(policy() == .paused)
+        state.screensAsleep = false
+        state.sessionInactive = true
+        #expect(policy() == .paused)
+        state.sessionInactive = false
+        #expect(policy(enabled: false) == .paused)
+        #expect(policy(paused: true) == .paused)
+        #expect(policy() == .active(.source))
+    }
+
+    @Test
+    func workspaceWakeCannotReactivateInactiveSession() {
+        let center = NotificationCenter()
+        let monitor = SystemStateMonitor(workspace: center)
+        monitor.start()
+        defer { monitor.stop() }
+        center.post(name: NSWorkspace.sessionDidResignActiveNotification, object: nil)
+        center.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
+        center.post(name: NSWorkspace.didWakeNotification, object: nil)
+        #expect(monitor.state.screensAsleep && monitor.state.sessionInactive)
+        center.post(name: NSWorkspace.screensDidWakeNotification, object: nil)
+        #expect(monitor.state.sessionInactive)
+        center.post(name: NSWorkspace.sessionDidBecomeActiveNotification, object: nil)
+        #expect(!monitor.state.sessionInactive)
+        monitor.stop()
+        center.post(name: NSWorkspace.sessionDidResignActiveNotification, object: nil)
+        #expect(!monitor.state.sessionInactive)
+    }
+
+    @Test
+    func targetsOnlyApplyToPresentedDestinations() {
+        let a = DisplayID(rawValue: "a"), b = DisplayID(rawValue: "b")
+        let id = UUID()
+        #expect(WallpaperDisplayTarget.soleDisplay(in: []) == nil)
+        #expect(WallpaperDisplayTarget.soleDisplay(in: [a]) == .display(a))
+        #expect(WallpaperDisplayTarget.soleDisplay(in: [a, b]) == nil)
+        var calls: [DisplayID] = []
+        func apply(_ target: WallpaperDisplayTarget, presented: [DisplayID], connected: [DisplayID]) {
+            target.apply(id, connected: connected, presented: presented) { wallpaper, display in
+                #expect(wallpaper == id)
+                calls.append(display)
+            }
+        }
+        apply(.display(a), presented: [a], connected: [b])
+        apply(.allDisplays, presented: [a], connected: [a, b])
+        apply(.allDisplays, presented: [], connected: [])
+        #expect(calls.isEmpty)
+        apply(.allDisplays, presented: [a, b], connected: [b, a])
+        #expect(calls == [b, a])
+    }
+
+    @Test
+    func changingOrClearingLibrarySelectionEndsPreview() {
+        let a = UUID(), b = UUID()
+        var selection = LibrarySelection(wallpaperID: a, previewID: a)
+        selection.select(a)
+        #expect(selection.previewID == a)
+        selection.select(b)
+        #expect(selection.wallpaperID == b && selection.previewID == nil)
+        selection.previewID = b
+        selection.select(nil)
+        #expect(selection.wallpaperID == nil && selection.previewID == nil)
+    }
+
+    @Test
+    func dormantFallbackCannotStealExactMatch() {
+        let screen = makeDisplay(id: "live", name: "Monitor", x: 0, vendorID: 1, modelID: 2, serialNumber: 3)
+        let dormant = WallpaperDisplayAssignment(displayIdentity: DisplayIdentity(
+            persistentID: "old", vendorID: 1, modelID: 2, serialNumber: 3), wallpaperID: UUID())
+        let exact = WallpaperDisplayAssignment(displayIdentity: DisplayIdentity(display: screen), wallpaperID: UUID())
+        let result = DisplayReconnectMatcher.match(assignments: [dormant, exact], currentDisplays: [screen])
+        #expect(result.map(\.assignment) == [exact])
+    }
+
+    @Test
+    func recycledDisplayNumberCannotRestoreSeriallessExternalMonitor() {
+        let screen = makeDisplay(id: "fallback-1-2-0-7", name: "Office", x: 0, vendorID: 1, modelID: 2)
+        let assignment = WallpaperDisplayAssignment(displayIdentity: DisplayIdentity(display: screen), wallpaperID: UUID())
+        #expect(DisplayReconnectMatcher.match(assignments: [assignment], currentDisplays: [screen]).isEmpty)
+    }
+
+    @Test
+    func assignmentsSurviveReloadMissingMediaAndIndependentClear() async throws {
+        let storage = try temporaryStorage()
+        defer { try? FileManager.default.removeItem(at: storage.rootURL) }
+        let persistence = WallpaperLibraryPersistence(metadataURL: storage.metadataURL)
+        let library = WallpaperLibrary(persistence: persistence)
+        let a = makeDisplay(id: "a", name: "Office", x: 0, vendorID: 1, modelID: 2)
+        let b = makeDisplay(id: "b", name: "Office", x: 100, vendorID: 1, modelID: 2)
+        let source = storage.rootURL.appendingPathComponent("original.mov")
+        let bytes = Data([1, 2, 3])
+        try bytes.write(to: source)
+        let wallpaperID = UUID()
+        let copy = try await storage.importVideo(from: source, wallpaperID: wallpaperID)
+        let wallpaper = fixture(id: wallpaperID, path: copy.relativePath)
+        try library.finishImport(wallpaper, in: storage)
+        try library.assign(wallpaperID: wallpaper.id, to: a)
+        try library.assign(wallpaperID: wallpaper.id, to: b)
+        let restored = WallpaperLibrary(persistence: persistence)
+        restored.load()
+        #expect(restored.assignments.map(\.displayIdentity.persistentID) == ["a", "b"])
+        let managed = try storage.assetURL(for: wallpaper)
+        try FileManager.default.removeItem(at: managed)
+        restored.refreshMissingAssets(in: storage)
+        #expect(restored.missingAssetIDs == [wallpaper.id])
+        #expect(restored.assignments.count == 2)
+        try bytes.write(to: managed)
+        restored.refreshMissingAssets(in: storage)
+        #expect(restored.missingAssetIDs.isEmpty)
+        try restored.clearAssignment(for: a)
+        #expect(persistence.load().assignments.map(\.displayIdentity.persistentID) == ["b"])
+        let removed = try restored.remove(wallpaperID: wallpaper.id)
+        try restored.removeFiles(for: removed, in: storage)
+        #expect(persistence.load().assignments.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: managed.path))
+        #expect(try Data(contentsOf: source) == bytes)
+    }
+
+    @Test
+    func removingOneLegacyReferenceKeepsSharedMedia() throws {
+        let storage = try temporaryStorage()
+        defer { try? FileManager.default.removeItem(at: storage.rootURL) }
+        let library = WallpaperLibrary(persistence: .init(metadataURL: storage.metadataURL))
+        let first = fixture(path: "Library/legacy.mov"), second = fixture(path: first.assetRelativePath)
+        try library.add(first)
+        try library.add(second)
+        let url = try storage.assetURL(for: first)
+        try Data([8]).write(to: url)
+        try library.removeFiles(for: library.remove(wallpaperID: first.id), in: storage)
+        #expect(try Data(contentsOf: url) == Data([8]))
+        try library.removeFiles(for: library.remove(wallpaperID: second.id), in: storage)
+        #expect(!FileManager.default.fileExists(atPath: url.path))
+    }
+
+    @Test
+    func metadataFailureRollsBackManagedImport() async throws {
+        let storage = try temporaryStorage()
+        defer { try? FileManager.default.removeItem(at: storage.rootURL) }
+        let source = storage.rootURL.appendingPathComponent("source.mov")
+        try Data([1]).write(to: source)
+        let id = UUID()
+        let copy = try await storage.importVideo(from: source, wallpaperID: id)
+        let wallpaper = fixture(id: id, path: copy.relativePath)
+        let thumb = try storage.writableThumbnailURL(for: id)
+        try Data([2]).write(to: thumb)
+        // An ordinary file cannot contain a child metadata file.
+        let library = WallpaperLibrary(persistence: .init(metadataURL: source.appendingPathComponent("state")))
+        #expect(throws: (any Error).self) { try library.finishImport(wallpaper, in: storage) }
+        #expect(library.wallpapers.isEmpty)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: storage.libraryURL.path).isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: thumb.path))
+        #expect(try Data(contentsOf: source) == Data([1]))
+    }
+
+    @Test
+    func corruptMetadataIsPreservedAcrossRepeatedRecovery() throws {
+        let storage = try temporaryStorage()
+        defer { try? FileManager.default.removeItem(at: storage.rootURL) }
+        let persistence = WallpaperLibraryPersistence(metadataURL: storage.metadataURL)
+        for bytes in [Data([1]), Data([2])] {
+            try bytes.write(to: storage.metadataURL)
+            #expect(persistence.load().wallpapers.isEmpty)
+            #expect(!FileManager.default.fileExists(atPath: storage.metadataURL.path))
+        }
+        let backups = try FileManager.default.contentsOfDirectory(at: storage.rootURL, includingPropertiesForKeys: nil)
+            .filter { $0.lastPathComponent.hasPrefix("Library.corrupt-") }
+        #expect(try Set(backups.map { try Data(contentsOf: $0) }) == Set([Data([1]), Data([2])]))
+        let state = WallpaperLibraryState(wallpapers: [fixture(path: "Library/legacy.mov")])
+        try persistence.save(state)
+        #expect(persistence.load() == state)
+    }
+
+    @Test
+    func unsafePathsCannotReadOrRemoveOtherFiles() throws {
+        let storage = try temporaryStorage()
+        defer { try? FileManager.default.removeItem(at: storage.rootURL) }
+        let original = storage.rootURL.appendingPathComponent("original.mov")
+        try Data([9]).write(to: original)
+        let link = storage.libraryURL.appendingPathComponent("linked.mov")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: original)
+        let directory = storage.libraryURL.appendingPathComponent("folder")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        for path in ["Library/../original.mov", original.path, "Library", "Library/folder",
+                     "Library/linked.mov", "Library/\(UUID().uuidString).mov"] {
+            let wallpaper = fixture(path: path)
+            #expect(throws: WallpaperStorageError.self) { try storage.assetURL(for: wallpaper) }
+            #expect(throws: WallpaperStorageError.self) { try storage.removeAsset(for: wallpaper) }
+        }
+        try FileManager.default.removeItem(at: storage.libraryURL)
+        try FileManager.default.createSymbolicLink(at: storage.libraryURL, withDestinationURL: storage.rootURL)
+        #expect(throws: WallpaperStorageError.self) {
+            try storage.removeAsset(for: fixture(path: "Library/original.mov"))
+        }
+        #expect(try Data(contentsOf: original) == Data([9]))
+    }
+
+    @Test
+    func missingMediaAndRetryStayScopedToTheAssignedDisplay() throws {
+        let storage = try temporaryStorage()
+        defer { try? FileManager.default.removeItem(at: storage.rootURL) }
+        let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
+        let engine = WallpaperEngine(wallpaperStorage: storage, defaults: defaults)
+        defer { engine.shutdown() }
+        let a = makeDisplay(id: "a", name: "A", x: 0), b = makeDisplay(id: "b", name: "B", x: 100)
+        engine.handleTopologyChange(.compare(previous: [], current: [a, b]))
+        let first = fixture(path: "Library/first.mov"), second = fixture(path: "Library/second.mov")
+        #expect(engine.assignWallpaper(first, to: a.id))
+        #expect(engine.assignWallpaper(second, to: b.id))
+        engine.assetsDidDisappear([first.id])
+        #expect(Set(engine.playbackErrors.keys) == [a.id])
+        #expect(engine.wallpaperAssignments[b.id] == second)
+        _ = engine.assignWallpaper(first, to: a.id, retryFailure: false)
+        #expect(engine.playbackErrors[a.id] != nil)
+        engine.assetsDidDisappear([second.id])
+        _ = engine.assignWallpaper(first, to: a.id)
+        #expect(Set(engine.playbackErrors.keys) == [b.id])
+        engine.handleTopologyChange(.compare(previous: [a, b], current: [a]))
+        #expect(engine.playbackErrors.isEmpty)
+        #expect(engine.wallpaperAssignments == [a.id: first])
+    }
+
+    private final class BundleMarker: NSObject {}
+
+    private func videoFixture() throws -> URL {
+        try #require(Bundle(for: BundleMarker.self).url(forResource: "loop-fixture", withExtension: "mp4"))
+    }
+
+    private func preparedQueue(_ renderer: VideoWallpaperRenderer) async throws -> AVQueuePlayer {
+        let queue = try #require(renderer.playerLayer.player as? AVQueuePlayer)
+        renderer.play()
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(8))
+        while queue.currentItem == nil && clock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        _ = try #require(queue.currentItem)
+        renderer.pause()
+        return queue
+    }
+
+    @Test
+    func replicaFailureStopsOnlyItsOwnerAndFreshRendererCanRetry() async throws {
+        let url = try videoFixture()
+        let first = try VideoWallpaperRenderer(sourceURL: url)
+        let second = try VideoWallpaperRenderer(sourceURL: url)
+        defer { first.stop(); second.stop() }
+        var failures = 0
+        first.onFailure = { _ in failures += 1 }
+        let queue = try await preparedQueue(first)
+        let other = try await preparedQueue(second)
+        let failedItem = try #require(queue.currentItem)
+        let name = AVPlayerItem.failedToPlayToEndTimeNotification
+        NotificationCenter.default.post(name: name, object: failedItem)
+        #expect(failures == 1)
+        #expect(first.playerLayer.player == nil && queue.items().isEmpty)
+        #expect(second.playerLayer.player === other && !other.items().isEmpty)
+        let retry = try VideoWallpaperRenderer(sourceURL: url)
+        defer { retry.stop() }
+        let recovered = try await preparedQueue(retry)
+        NotificationCenter.default.post(name: name, object: failedItem)
+        #expect(failures == 1)
+        #expect(retry.playerLayer.player === recovered && !recovered.items().isEmpty)
+    }
+
+    @Test
+    func thumbnailRevisionCannotServeRemovedImage() async throws {
+        let storage = try temporaryStorage()
+        defer { try? FileManager.default.removeItem(at: storage.rootURL) }
+        let url = try storage.writableThumbnailURL(for: UUID())
+        try await VideoThumbnailGenerator().generate(from: videoFixture(), to: url)
+        let cache = ThumbnailCache()
+        let original = await cache.image(at: url, revision: 0)
+        #expect(original != nil)
+        try FileManager.default.removeItem(at: url)
+        let refreshed = await cache.image(at: url, revision: 1)
+        #expect(refreshed == nil)
+    }
+
+    private func isolatedEngine() throws -> WallpaperEngine {
+        let storage = WallpaperStorage(rootURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
+        return WallpaperEngine(wallpaperStorage: storage, defaults: defaults)
+    }
+
+    private func temporaryStorage() throws -> WallpaperStorage {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let storage = WallpaperStorage(rootURL: root)
+        try storage.prepareDirectories()
+        return storage
+    }
+
+    private func fixture(id: UUID = UUID(), path: String) -> Wallpaper {
+        let date = Date(timeIntervalSince1970: 100)
+        return Wallpaper(id: id, title: "Video", assetRelativePath: path, originalFilename: "original.mov",
+                         originalFileExtension: "mov", createdAt: date, updatedAt: date)
     }
 
     // MARK: - Helpers

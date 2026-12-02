@@ -1,20 +1,31 @@
 import ImageIO
 import SwiftUI
 
-private actor ThumbnailCache {
+actor ThumbnailCache {
     static let shared = ThumbnailCache()
-    private let images = NSCache<NSURL, CGImage>()
+    private let images = NSCache<NSURL, Entry>()
+
+    private final class Entry {
+        let revision: Int
+        let image: CGImage
+        init(_ image: CGImage, revision: Int) {
+            self.image = image
+            self.revision = revision
+        }
+    }
 
     init() { images.totalCostLimit = 48 * 1024 * 1024 }
 
-    func image(at url: URL) -> CGImage? {
-        if let image = images.object(forKey: url as NSURL) { return image }
+    func image(at url: URL, revision: Int) -> CGImage? {
+        if let entry = images.object(forKey: url as NSURL), entry.revision == revision { return entry.image }
         guard !Task.isCancelled,
+              (try? WallpaperStorage.validateFile(url)) != nil,
               let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, [
                   kCGImageSourceShouldCacheImmediately: true
               ] as CFDictionary) else { return nil }
-        images.setObject(image, forKey: url as NSURL, cost: image.height * image.bytesPerRow)
+        guard !Task.isCancelled else { return nil }
+        images.setObject(Entry(image, revision: revision), forKey: url as NSURL, cost: image.height * image.bytesPerRow)
         return image
     }
 }
@@ -26,13 +37,13 @@ extension EnvironmentValues {
 struct WallpaperThumbnailView: View {
     let thumbnailURL: URL
     @Environment(\.thumbnailRevision) private var revision
-    @State private var loaded: (url: URL, image: CGImage)?
+    @State private var loaded: (request: Request, image: CGImage)?
 
     var body: some View {
         Color(nsColor: .controlBackgroundColor)
             .aspectRatio(16.0 / 9, contentMode: .fit)
             .overlay {
-                if let loaded, loaded.url == thumbnailURL {
+                if let loaded, loaded.request == Request(url: thumbnailURL, revision: revision) {
                     Image(decorative: loaded.image, scale: 1)
                         .resizable().scaledToFill()
                 } else {
@@ -51,8 +62,8 @@ struct WallpaperThumbnailView: View {
 
     private func load() async {
         let url = thumbnailURL
-        let image = await ThumbnailCache.shared.image(at: url)
-        guard !Task.isCancelled, let image else { return }
-        loaded = (url, image)
+        let image = await ThumbnailCache.shared.image(at: url, revision: revision)
+        guard !Task.isCancelled else { return }
+        loaded = image.map { (Request(url: url, revision: revision), $0) }
     }
 }

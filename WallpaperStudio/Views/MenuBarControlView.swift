@@ -11,6 +11,8 @@ struct MenuBarControlView: View {
     @Environment(\.openWindow) private var openWindow
     @State private var target: WallpaperDisplayTarget?
 
+    @State private var lastConnected: Set<DisplayID>?
+
     private var connected: [DisplayID] { engine.displays.map(\.id) }
 
     var body: some View {
@@ -55,10 +57,11 @@ struct MenuBarControlView: View {
         }
         .padding(14).frame(width: 382)
         .onChange(of: connected, initial: true) { _, ids in
-            if let sole = WallpaperDisplayTarget.soleDisplay(in: ids) {
-                target = sole
-            } else if target?.destinations(in: ids).isEmpty != false {
-                target = nil
+            // A change in membership invalidates a previous multi-display choice.
+            let membership = Set(ids)
+            if lastConnected != membership {
+                lastConnected = membership
+                target = WallpaperDisplayTarget.soleDisplay(in: ids)
             }
         }
         .environment(\.thumbnailRevision, library.thumbnailRevision)
@@ -82,7 +85,8 @@ struct MenuBarControlView: View {
             Spacer()
             if !assigned.isEmpty, let target {
                 Button {
-                    for id in target.destinations(in: connected) where engine.wallpaperAssignments[id] != nil {
+                    guard Set(ids) == Set(target.destinations(in: connected)) else { return }
+                    for id in ids where engine.wallpaperAssignments[id] != nil {
                         onClearWallpaper(id)
                     }
                 } label: {
@@ -96,11 +100,12 @@ struct MenuBarControlView: View {
     }
 
     private func quickButton(_ wallpaper: Wallpaper) -> some View {
+        let presented = connected
         let destination = target
         let ids = destination?.destinations(in: connected) ?? []
         let applied = !ids.isEmpty && ids.allSatisfy { engine.wallpaperAssignments[$0]?.id == wallpaper.id }
         return Button {
-            destination?.apply(wallpaper.id, connected: connected, using: onApply)
+            destination?.apply(wallpaper.id, connected: connected, presented: presented, using: onApply)
         } label: {
             VStack(alignment: .leading, spacing: 5) {
                 WallpaperThumbnailView(thumbnailURL: thumbnailURL(wallpaper.id))

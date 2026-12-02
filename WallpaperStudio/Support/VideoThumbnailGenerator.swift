@@ -41,6 +41,8 @@ struct VideoThumbnailGenerator: Sendable {
                 at: time
             )
 
+        try Task.checkCancellation()
+        try WallpaperStorage.validateFile(destinationURL)
         try Self.writeJPEG(
             result.image,
             to: destinationURL
@@ -59,7 +61,7 @@ struct VideoThumbnailGenerator: Sendable {
         }
 
         let previewSecond = min(
-            max(seconds * 0.12, 0.25),
+            seconds * 0.12,
             5
         )
 
