@@ -34,8 +34,8 @@ enum PerformancePolicy: Equatable, Sendable {
     case paused
 
     static func evaluate(system: SystemState, profile: PerformanceProfile,
-                         globalPlaybackEnabled: Bool, displayPaused: Bool) -> Self {
-        guard globalPlaybackEnabled, !displayPaused, !system.systemAsleep,
+                         globalPlaybackEnabled: Bool, displayPaused: Bool, fullscreenCovered: Bool = false) -> Self {
+        guard globalPlaybackEnabled, !displayPaused, !fullscreenCovered, !system.systemAsleep,
               !system.screensAsleep, !system.sessionInactive, !(system.lowPowerMode && profile.pauseInLowPowerMode)
         else { return .paused }
 

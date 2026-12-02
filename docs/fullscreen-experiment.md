@@ -1,6 +1,6 @@
 # Per-display fullscreen experiment
 
-This Debug-only probe answers a narrow question: **on which screen do the observed wallpaper window, foreground application and window geometry agree with fullscreen playback?** Every result is diagnostic. Desktop playback follows its existing policy throughout the experiment.
+This Debug-only probe answers a narrow question: **on which screen do the observed wallpaper window, foreground application and window geometry agree with fullscreen playback?** With the probe flag, every result is diagnostic. A second Debug mode lets you test actual playback suspension. Both modes are opt-in.
 
 ## Public signals
 
@@ -37,6 +37,23 @@ Sampling runs only after explicit Debug opt-in. Public Space and activation sign
    ```
 
 4. Record macOS build, hardware, app/game/browser version, screen sizes, arrangements, scaling, mirroring, menu-bar/Dock auto-hide and **Displays have separate Spaces**. Note the time of every transition. Hold each stable state for at least eight seconds. Repeat each transition three times in both directions. Swap the primary and external screens. Keep the wallpaper assignments and Low Power Mode setting constant.
+
+## Try the playback policy
+
+Set `WALLPAPER_STUDIO_FULLSCREEN_POLICY=1` in the Debug scheme and relaunch. Use the same two videos and display layout as the diagnostic run. The policy flag takes precedence if both flags are set. Release builds have no fullscreen observation source.
+
+The live test listens for Space, app, presentation, topology, wake and wallpaper-window visibility changes. After events settle for two seconds it checks for candidates. If there are any, it checks once more two seconds later. Both observations must identify the same foreground process and window on the same display. These intervals are provisional and reuse the probe's sampling scale. The worker exits after the check. It does not keep enumerating windows while a game is running.
+
+A changed Space, presentation or topology drops the old fullscreen hold. An occlusion event for a wallpaper invalidates that display. An unknown result clears its fullscreen reason. The engine then recomputes the existing policy, including internal pauses, system/screen sleep, session inactivity and the Low Power Mode setting. There is no separate unlock inference. The experiment depends on macOS delivering a relevant event; same-app borderless changes can be missed. The live monitor cannot establish native fullscreen independently of the evidence described above.
+
+Watch the **FullscreenPolicy** log category for `display` and `fullscreenHold` transitions. A cleared fullscreen hold can coincide with a wallpaper still paused for another reason.
+
+```sh
+log stream --level info --style compact \
+  --predicate 'subsystem == "io.github.lepusDZ.WallpaperStudio" AND category == "FullscreenPolicy"'
+```
+
+Repeat the matrix below. In addition, enter fullscreen on A while B plays, exit before the second observation, and disconnect A during confirmation. Check for a late hold on B or after reconnect. With a confirmed hold on A, enable **Pause wallpapers in Low Power Mode** and turn Low Power Mode on. Exit fullscreen, sleep and wake the Mac, then switch back to the login session. Both screens should stay paused until Low Power Mode is off. Repeat with fullscreen still active on A and record the timing on each display. Quit during confirmation, clear both environment flags and relaunch to finish. Hardware results and release enablement are pending.
 
 ## Manual experiment matrix — unverified
 

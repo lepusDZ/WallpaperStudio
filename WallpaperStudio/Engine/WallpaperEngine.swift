@@ -39,6 +39,8 @@ final class WallpaperEngine: ObservableObject {
 
     @Published private(set) var playbackErrors: [DisplayID: String] = [:]
 
+    private var fullscreenDisplays: Set<DisplayID> = []
+
     var hasAnyWallpaperAssignment: Bool {
         !wallpaperAssignments.isEmpty
     }
@@ -111,6 +113,7 @@ final class WallpaperEngine: ObservableObject {
             return true
         }
 
+        fullscreenDisplays.remove(displayID)
         playbackErrors[displayID] = nil
         wallpaperAssignments[
             displayID
@@ -158,6 +161,7 @@ final class WallpaperEngine: ObservableObject {
     func clearWallpaper(
         for displayID: DisplayID
     ) {
+        fullscreenDisplays.remove(displayID)
         playbackErrors[displayID] = nil
         wallpaperAssignments.removeValue(
             forKey: displayID
@@ -267,6 +271,7 @@ final class WallpaperEngine: ObservableObject {
         }
 
         displaySessions.removeAll()
+        fullscreenDisplays.removeAll()
         pausedDisplayIDs.removeAll()
 
         state = .stopped
@@ -363,10 +368,20 @@ final class WallpaperEngine: ObservableObject {
         displaySessions[current]?.setPlaying(policy(for: current) != .paused)
     }
 
+    func updateFullscreenCoverage(_ covered: Set<DisplayID>) {
+        let connected = covered.intersection(displays.map(\.id)).intersection(wallpaperAssignments.keys)
+        let changed = fullscreenDisplays.symmetricDifference(connected)
+        fullscreenDisplays = connected
+        for id in changed {
+            displaySessions[id]?.setPlaying(policy(for: id) != .paused)
+        }
+    }
+
     func policy(for display: DisplayID, enabled: Bool? = nil) -> PerformancePolicy {
         PerformancePolicy.evaluate(system: systemMonitor.state, profile: profiles.profile(for: display),
                                    globalPlaybackEnabled: enabled ?? (state == .running),
-                                   displayPaused: pausedDisplayIDs.contains(display))
+                                   displayPaused: pausedDisplayIDs.contains(display),
+                                   fullscreenCovered: fullscreenDisplays.contains(display))
     }
 
     private func refreshPlayback() {
@@ -414,6 +429,7 @@ final class WallpaperEngine: ObservableObject {
             )
         }
 
+        updateFullscreenCoverage([])
         if state != .stopped {
             reconcileSessions(with: change.current)
         }

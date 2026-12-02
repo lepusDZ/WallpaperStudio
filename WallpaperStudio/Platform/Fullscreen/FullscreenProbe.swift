@@ -52,6 +52,26 @@ enum FullscreenProbe {
         return windows
     }
 
+    private static func windows(for state: Context?) async -> [Evidence.Window]? {
+        guard let state, state.fullscreen, state.activePID != nil,
+              state.displays.contains(where: { $0.surface == .occluded && !$0.mirrored })
+        else { return nil }
+        return await Task.detached(priority: .utility) { windowList() }.value
+    }
+
+    static func candidates() async -> [UInt32: FullscreenEvidence.Candidate] {
+        guard let before = context() else { return [:] }
+        let windows = await windows(for: before)
+        guard !Task.isCancelled, context() == before else { return [:] }
+        var result: [UInt32: Evidence.Candidate] = [:]
+        for display in before.displays {
+            let verdict = Evidence.classify(display, among: before.displays, windows: windows,
+                                           activePID: before.activePID, fullscreenPresentation: before.fullscreen)
+            if case .candidate(let proof) = verdict { result[display.id] = proof }
+        }
+        return result
+    }
+
     @MainActor private final class SpaceEpoch { var value: UInt64 = 0 }
 
     static func run() async {
@@ -74,11 +94,7 @@ enum FullscreenProbe {
             let before = context()
             let startEpoch = epoch.value
             // One utility worker and one query at a time. Never queue a backlog.
-            var windows: [Evidence.Window]?
-            if let before, before.fullscreen, before.activePID != nil,
-               before.displays.contains(where: { $0.surface == .occluded && !$0.mirrored }) {
-                windows = await Task.detached(priority: .utility) { windowList() }.value
-            }
+            let windows = await windows(for: before)
             guard !Task.isCancelled else { return }
             let after = context()
             let now = clock.now

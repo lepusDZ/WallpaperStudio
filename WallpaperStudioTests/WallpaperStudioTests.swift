@@ -1118,6 +1118,48 @@ struct WallpaperStudioTests {
         #expect(refreshed == nil)
     }
 
+    @Test
+    func releasingFullscreenOnlyClearsItsOwnSuspensionReason() {
+        var system = SystemState(systemAsleep: true, screensAsleep: true, sessionInactive: true, lowPowerMode: true)
+        let profile = PerformanceProfile(pauseInLowPowerMode: true)
+        func policy(_ covered: Bool, enabled: Bool = true, internalPause: Bool = false) -> PerformancePolicy {
+            .evaluate(system: system, profile: profile, globalPlaybackEnabled: enabled,
+                      displayPaused: internalPause, fullscreenCovered: covered)
+        }
+        #expect(policy(true) == .paused)
+        #expect(policy(false) == .paused)
+        system.systemAsleep = false
+        system.screensAsleep = false
+        #expect(policy(false) == .paused)
+        system.sessionInactive = false
+        #expect(policy(false) == .paused)
+        system.lowPowerMode = false
+        #expect(policy(true) == .paused)
+        #expect(policy(false, enabled: false) == .paused)
+        #expect(policy(false, internalPause: true) == .paused)
+        #expect(policy(false) == .active(.source))
+    }
+
+    @Test
+    func fullscreenHoldIsPerDisplayAndExpiresAcrossReconnect() throws {
+        let engine = try isolatedEngine()
+        defer { engine.shutdown() }
+        let a = makeDisplay(id: "external", name: "External", x: 1500)
+        let b = makeDisplay(id: "builtin", name: "Built-in", x: 0)
+        engine.handleTopologyChange(.compare(previous: [], current: [a, b]))
+        let wallpaper = fixture(path: "Library/test.mov")
+        _ = engine.assignWallpaper(wallpaper, to: a.id)
+        _ = engine.assignWallpaper(wallpaper, to: b.id)
+        engine.updateFullscreenCoverage([a.id])
+        #expect(engine.policy(for: a.id, enabled: true) == .paused)
+        #expect(engine.policy(for: b.id, enabled: true) == .active(.source))
+        engine.handleTopologyChange(.compare(previous: [a, b], current: [b]))
+        engine.updateFullscreenCoverage([a.id])
+        engine.handleTopologyChange(.compare(previous: [b], current: [b, a]))
+        #expect(engine.policy(for: a.id, enabled: true) == .active(.source))
+        #expect(engine.policy(for: b.id, enabled: false) == .paused)
+    }
+
     private func isolatedEngine() throws -> WallpaperEngine {
         let storage = WallpaperStorage(rootURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
         let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
@@ -1290,6 +1332,71 @@ struct FullscreenEvidenceTests {
         #expect(verdict(target, [window(main, alpha: .nan)]) == .unknown("invalid-window-metadata"))
         #expect(verdict(display(.zero), []) == .unknown("layout"))
         #expect(verdict(target, [window(left)]) == .unknown("no-intersecting-window"))
+    }
+
+    @Test @MainActor
+    func livePolicyRequiresRepeatAndDropsMissingEvidence() async {
+        let a = E.Candidate(display: display(main), owner: 42, window: 9)
+        let b = E.Candidate(display: display(left, id: 2), owner: 73, window: 10)
+        var samples: [FullscreenPolicyMonitor.Snapshot] = [[1: a, 2: b], [1: a], [:]]
+        var published: [Set<UInt32>] = []
+        let monitor = FullscreenPolicyMonitor(sample: {
+            guard !samples.isEmpty else { Issue.record("Unexpected extra query"); return [:] }
+            return samples.removeFirst()
+        }, delay: { _ in }, publish: { published.append($0) })
+        defer { monitor.stop() }
+        monitor.invalidate()
+        await monitor.pending?.value
+        #expect(published == [[1]])
+        monitor.invalidate(display: 2)
+        await monitor.pending?.value
+        #expect(published == [[1], []])
+        #expect(samples.isEmpty)
+    }
+
+    @Test @MainActor
+    func topologyChangeDuringSecondQueryRejectsTheOldWindow() async {
+        let proof = E.Candidate(display: display(main), owner: 42, window: 9)
+        var count = 0
+        var published: [Set<UInt32>] = []
+        weak var monitorDuringQuery: FullscreenPolicyMonitor?
+        let monitor = FullscreenPolicyMonitor(sample: {
+            count += 1
+            if count == 2 { monitorDuringQuery?.invalidate() }
+            return count <= 2 ? [1: proof] : [:]
+        }, delay: { _ in }, publish: { published.append($0) })
+        monitorDuringQuery = monitor
+        monitor.invalidate()
+        await monitor.pending?.value
+        #expect(count == 3)
+        #expect(published.isEmpty)
+        monitor.stop()
+    }
+
+    @Test @MainActor
+    func cancellingDuringConfirmationDiscardsLateQuery() async {
+        let proof = E.Candidate(display: display(main), owner: 42, window: 9)
+        let (entered, signal) = AsyncStream<Void>.makeStream()
+        let (release, unblock) = AsyncStream<Void>.makeStream()
+        var count = 0
+        var published: [Set<UInt32>] = []
+        let monitor = FullscreenPolicyMonitor(sample: {
+            count += 1
+            if count == 2 {
+                signal.yield(())
+                for await _ in release { break }
+            }
+            return [1: proof]
+        }, delay: { _ in }, publish: { published.append($0) })
+        monitor.invalidate()
+        for await _ in entered { break }
+        monitor.stop()
+        unblock.yield(())
+        await monitor.pending?.value
+        monitor.invalidate()
+        #expect(count == 2)
+        #expect(published.isEmpty)
+        #expect(monitor.pending == nil)
     }
 
     @Test func repeatRequiresSameOwnerWindowAndDisplay() {

@@ -23,6 +23,7 @@ final class AppDelegate:
     private var thumbnailTask: Task<Void, Never>?
 
     #if DEBUG
+    private var fullscreenPolicyMonitor: FullscreenPolicyMonitor?
     private var fullscreenExperiment: Task<Void, Never>?
     #endif
 
@@ -96,12 +97,24 @@ final class AppDelegate:
         wallpaperEngine.onDisplayTopologyChange = {
             [weak self] _ in
 
+            #if DEBUG
+            self?.fullscreenPolicyMonitor?.invalidate()
+            #endif
             self?.restorePersistedAssignments()
         }
 
         restorePersistedAssignments()
         #if DEBUG
-        if ProcessInfo.processInfo.environment["WALLPAPER_STUDIO_FULLSCREEN_PROBE"] == "1" {
+        let environment = ProcessInfo.processInfo.environment
+        if environment["WALLPAPER_STUDIO_FULLSCREEN_POLICY"] == "1" {
+            let monitor = FullscreenPolicyMonitor { [weak self] covered in
+                guard let engine = self?.wallpaperEngine else { return }
+                let matches = engine.displays.filter { covered.contains($0.cgDisplayID) }
+                engine.updateFullscreenCoverage(Set(matches.map(\.id)))
+            }
+            fullscreenPolicyMonitor = monitor
+            monitor.start()
+        } else if environment["WALLPAPER_STUDIO_FULLSCREEN_PROBE"] == "1" {
             fullscreenExperiment = Task { await FullscreenProbe.run() }
         }
         #endif
@@ -118,7 +131,10 @@ final class AppDelegate:
             "Wallpaper Studio is terminating"
         )
 
+        wallpaperEngine.shutdown()
         #if DEBUG
+        fullscreenPolicyMonitor?.stop()
+        fullscreenPolicyMonitor = nil
         fullscreenExperiment?.cancel()
         fullscreenExperiment = nil
         #endif
@@ -128,7 +144,6 @@ final class AppDelegate:
         thumbnailChanges = nil
         thumbnailTask?.cancel()
         thumbnailTask = nil
-        wallpaperEngine.shutdown()
     }
 
     // MARK: - Wallpaper Assignment
