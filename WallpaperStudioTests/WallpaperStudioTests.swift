@@ -1211,3 +1211,96 @@ struct WallpaperStudioTests {
         )
     }
 }
+
+#if DEBUG
+struct FullscreenEvidenceTests {
+    private typealias E = FullscreenEvidence
+    private let main = CGRect(x: 0, y: 0, width: 1440, height: 900)
+    private let left = CGRect(x: -1920, y: -180, width: 1920, height: 1080)
+
+    private func display(_ bounds: CGRect, id: UInt32 = 1, surface: E.Surface = .occluded,
+                         mirrored: Bool = false) -> E.Display {
+        .init(id: id, bounds: bounds, mirrored: mirrored, surface: surface)
+    }
+
+    private func window(_ bounds: CGRect, id: UInt32 = 9, owner: Int32 = 42,
+                        normal: Bool = true, alpha: Double = 1) -> E.Window {
+        .init(id: id, owner: owner, bounds: bounds, normalLevel: normal, alpha: alpha)
+    }
+
+    private func verdict(_ target: E.Display, _ windows: [E.Window]?, others: [E.Display] = [],
+                         active: Int32? = 42, fullscreen: Bool = true) -> E.Verdict {
+        E.classify(target, among: others + [target], windows: windows,
+                   activePID: active, fullscreenPresentation: fullscreen)
+    }
+
+    @Test func visibleWallpaperVetoesEvenExactGeometryAndPresentation() {
+        #expect(verdict(display(main, surface: .visible), [window(main)]) == .wallpaperVisible)
+        #expect(verdict(display(main, surface: .unavailable), [window(main)]) == .unknown("no-observable-wallpaper"))
+    }
+
+    @Test func maximizedBorderlessTiledAndRetinaPixelBoundsAreInsufficient() {
+        let target = display(main)
+        #expect(verdict(target, [window(main)], fullscreen: false) == .ambiguous("occlusion-without-fullscreen-signal"))
+        let half = CGRect(x: 0, y: 0, width: 720, height: 900)
+        let cases = [[window(main.insetBy(dx: 0, dy: 1))],
+                     [window(half), window(half.offsetBy(dx: 720, dy: 0))],
+                     [window(CGRect(x: 0, y: 0, width: 2880, height: 1800))],
+                     [window(main.union(left))], [window(main, owner: 7)],
+                     [window(main, normal: false)], [window(main, alpha: 0.99)]]
+        for evidence in cases {
+            #expect(verdict(target, evidence) == .ambiguous("front-window-mismatch"))
+        }
+    }
+
+    @Test func foreignOverlayAndTransparentOverlayAreDistinguished() {
+        let target = display(main)
+        let panel = CGRect(x: 20, y: 10, width: 100, height: 50)
+        let candidate = E.Verdict.candidate(.init(display: target, owner: 42, window: 9))
+        #expect(verdict(target, [window(panel, owner: 7), window(main)]) == .ambiguous("front-window-mismatch"))
+        #expect(verdict(target, [window(panel, owner: 7, alpha: 0), window(main)]) == candidate)
+        #expect(verdict(target, [window(main), window(panel, owner: 7)]) == candidate)
+    }
+
+    @Test func negativeOriginsAndSharedEdgesAreClassifiedPerDisplay() {
+        let a = display(main, surface: .visible), b = display(left, id: 2)
+        let windows = [window(main, owner: 7), window(left)]
+        #expect(verdict(a, windows, others: [b]) == .wallpaperVisible)
+        #expect(verdict(b, windows, others: [a]) == .candidate(.init(display: b, owner: 42, window: 9)))
+        let above = display(CGRect(x: 0, y: -1080, width: 1920, height: 1080), id: 3)
+        #expect(verdict(above, [window(above.bounds)], others: [a]) ==
+                .candidate(.init(display: above, owner: 42, window: 9)))
+    }
+
+    @Test func processWidePresentationCannotSelectBetweenTwoBrowserWindows() {
+        let a = display(main), b = display(left, id: 2)
+        let windows = [window(main), window(left, id: 10)]
+        #expect(verdict(a, windows, others: [b]) == .ambiguous("active-app-on-multiple-displays"))
+        #expect(verdict(b, windows, others: [a]) == .ambiguous("active-app-on-multiple-displays"))
+    }
+
+    @Test func mirrorOverlapAndIncompleteSnapshotsAbstain() {
+        let target = display(main)
+        #expect(verdict(display(main, mirrored: true), [window(main)]) == .ambiguous("mirrored-or-overlapping"))
+        #expect(verdict(target, [window(main)], others: [display(main, id: 2)]) == .ambiguous("mirrored-or-overlapping"))
+        #expect(verdict(target, nil) == .unknown("missing-evidence"))
+        #expect(verdict(target, []) == .unknown("missing-evidence"))
+        #expect(verdict(target, [window(main)], active: nil) == .unknown("missing-evidence"))
+        #expect(verdict(target, [window(.null), window(main)]) == .unknown("invalid-window-metadata"))
+        #expect(verdict(target, [window(main, alpha: .nan)]) == .unknown("invalid-window-metadata"))
+        #expect(verdict(display(.zero), []) == .unknown("layout"))
+        #expect(verdict(target, [window(left)]) == .unknown("no-intersecting-window"))
+    }
+
+    @Test func repeatRequiresSameOwnerWindowAndDisplay() {
+        let target = display(main)
+        let proof = E.Candidate(display: target, owner: 42, window: 9)
+        let observed = verdict(target, [window(main)])
+        #expect(observed.diagnostic(previous: nil) == "ambiguous/await-repeat")
+        #expect(observed.diagnostic(previous: proof) == "fullscreen-candidate")
+        #expect(verdict(target, [window(main, id: 10)]).diagnostic(previous: proof) == "ambiguous/await-repeat")
+        #expect(verdict(target, [window(main, owner: 7)], active: 7).diagnostic(previous: proof) == "ambiguous/await-repeat")
+        #expect(verdict(target, nil).diagnostic(previous: proof) == "unknown/missing-evidence")
+    }
+}
+#endif

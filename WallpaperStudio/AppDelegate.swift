@@ -22,6 +22,10 @@ final class AppDelegate:
     private var thumbnailChanges: DispatchSourceFileSystemObject?
     private var thumbnailTask: Task<Void, Never>?
 
+    #if DEBUG
+    private var fullscreenExperiment: Task<Void, Never>?
+    #endif
+
     override init() {
         let storage = WallpaperStorage()
 
@@ -96,6 +100,11 @@ final class AppDelegate:
         }
 
         restorePersistedAssignments()
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["WALLPAPER_STUDIO_FULLSCREEN_PROBE"] == "1" {
+            fullscreenExperiment = Task { await FullscreenProbe.run() }
+        }
+        #endif
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -109,6 +118,10 @@ final class AppDelegate:
             "Wallpaper Studio is terminating"
         )
 
+        #if DEBUG
+        fullscreenExperiment?.cancel()
+        fullscreenExperiment = nil
+        #endif
         libraryChanges?.cancel()
         libraryChanges = nil
         thumbnailChanges?.cancel()

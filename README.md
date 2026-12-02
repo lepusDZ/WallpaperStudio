@@ -91,7 +91,7 @@ Use a disposable macOS account and two distinguishable source movies for these c
 ### v0.3 — System integration
 
 - [x] Workspace system/screen sleep and session activity handling
-- [ ] Fullscreen-aware playback policies
+- [ ] Fullscreen-aware playback policies. A [Debug-only per-display experiment](docs/fullscreen-experiment.md) records evidence for the hardware evaluation.
 - [x] Battery and Low Power Mode policy decisions and optional Low Power Mode suspension
 - [x] Menu bar controls
 - [ ] Launch at login
