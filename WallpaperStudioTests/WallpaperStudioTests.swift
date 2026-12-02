@@ -1,5 +1,6 @@
 import AVFoundation
 import Cocoa
+import ServiceManagement
 import Testing
 
 @testable import WallpaperStudio
@@ -1411,3 +1412,105 @@ struct FullscreenEvidenceTests {
     }
 }
 #endif
+
+@MainActor
+struct LoginItemPreferenceTests {
+    // Keep every test away from the test host's real macOS login items.
+    private final class Service {
+        var status: SMAppService.Status = .notRegistered
+        var requests: [Bool] = []
+        var change: (Bool) throws -> Void = { _ in }
+
+        @MainActor func preference() -> LoginItemPreference {
+            LoginItemPreference(readStatus: { self.status }, changeRegistration: { enabled in
+                self.requests.append(enabled)
+                try self.change(enabled)
+            })
+        }
+    }
+
+    @Test func onlyEligibleRegistrationChecksTheToggle() {
+        let service = Service()
+        let preference = service.preference()
+        for status in [SMAppService.Status.notRegistered, .enabled, .requiresApproval, .notFound] {
+            service.status = status
+            preference.refresh()
+            #expect(preference.isEnabled == (status == .enabled))
+            #expect(preference.canToggle == (status == .enabled || status == .notRegistered))
+            #expect((preference.statusMessage != nil) == (status == .requiresApproval || status == .notFound))
+        }
+        #expect(service.requests.isEmpty)
+    }
+
+    @Test func registerThenUnregisterUsesObservedStatus() {
+        let service = Service()
+        let preference = service.preference()
+        service.change = { [weak service] in service?.status = $0 ? .enabled : .notRegistered }
+        preference.setEnabled(true)
+        #expect(preference.isEnabled)
+        preference.setEnabled(true)
+        preference.setEnabled(false)
+        #expect(!preference.isEnabled)
+        #expect(preference.failure == nil)
+        #expect(service.requests == [true, false])
+    }
+
+    @Test func approvalPendingRequestCanBeWithdrawn() {
+        let service = Service()
+        let preference = service.preference()
+        service.change = { [weak service] in service?.status = $0 ? .requiresApproval : .notRegistered }
+        preference.setEnabled(true)
+        #expect(preference.status == .requiresApproval)
+        #expect(!preference.isEnabled)
+        #expect(preference.failure == nil)
+        preference.setEnabled(true)
+        preference.setEnabled(false)
+        #expect(preference.status == .notRegistered)
+        #expect(service.requests == [true, false])
+    }
+
+    @Test func failedRegistrationUsesTheStatusReportedAfterTheError() {
+        let service = Service()
+        let preference = service.preference()
+        service.change = { _ in throw CocoaError(.fileWriteNoPermission) }
+        preference.setEnabled(true)
+        #expect(!preference.isEnabled)
+        #expect(preference.failure != nil)
+
+        service.change = { [weak service] _ in
+            service?.status = .requiresApproval
+            throw CocoaError(.fileWriteNoPermission)
+        }
+        preference.setEnabled(true)
+        #expect(preference.status == .requiresApproval)
+        #expect(!preference.isEnabled)
+        #expect(preference.failure == nil)
+    }
+
+    @Test func failedRemovalKeepsEnabledStatusAndReportsError() {
+        let service = Service()
+        service.status = .enabled
+        let preference = service.preference()
+        service.change = { _ in throw CocoaError(.fileWriteNoPermission) }
+        preference.setEnabled(false)
+        #expect(preference.isEnabled)
+        #expect(preference.failure != nil)
+        service.status = .notRegistered
+        preference.refresh()
+        #expect(!preference.isEnabled)
+        #expect(preference.failure == nil)
+    }
+
+    @Test func staleOrUnconfirmedRequestDoesNotInventSuccess() {
+        let service = Service()
+        let preference = service.preference()
+        preference.setEnabled(true) // Simulated call returns without changing macOS status.
+        #expect(!preference.isEnabled)
+        #expect(preference.failure != nil)
+        service.status = .enabled // Approved elsewhere before the next click.
+        preference.setEnabled(true)
+        #expect(preference.isEnabled)
+        #expect(preference.failure == nil)
+        #expect(service.requests == [true])
+    }
+}

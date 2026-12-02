@@ -10,6 +10,8 @@ Click **Import Video…** in the empty library and pick a local video. MP4 and M
 
 Close the library window when you're done. The wallpaper keeps playing. Use **Open Studio** in the menu bar to get back to your library.
 
+To start Wallpaper Studio when you sign in, turn on **Settings → Open at login**. If macOS asks for approval, click **Open Login Items…** and allow Wallpaper Studio there. At the next login, the library opens and your saved wallpapers are restored for connected displays.
+
 ## Where your videos go
 
 Wallpaper Studio copies imported videos into `~/Library/Application Support/WallpaperStudio/Library/`. You can move the original afterward. Removing a wallpaper from the app deletes the managed copy and clears its display assignments.
