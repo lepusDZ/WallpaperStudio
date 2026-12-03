@@ -1681,3 +1681,213 @@ extension WallpaperStudioTests {
         #expect(try Data(contentsOf: outside) == Data([7]))
     }
 }
+
+extension WallpaperStudioTests {
+    private func withTransfer(
+        _ test: @MainActor (VideoPackageTransfer, WallpaperLibrary, URL, URL) async throws -> Void
+    ) async throws {
+        let fm = FileManager.default
+        let parent = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let storage = WallpaperStorage(rootURL: parent.appendingPathComponent("Managed", isDirectory: true))
+        try storage.prepareDirectories()
+        defer { try? fm.removeItem(at: parent) }
+        let source = parent.appendingPathComponent("Lake.wallpaperstudio", isDirectory: true)
+        try withPackage { try fm.copyItem(at: $0, to: source) }
+        let output = parent.appendingPathComponent("Output", isDirectory: true)
+        try fm.createDirectory(at: output, withIntermediateDirectories: false)
+        let library = WallpaperLibrary(persistence: .init(metadataURL: storage.metadataURL))
+        try await test(VideoPackageTransfer(storage: storage, appVersion: "0.1.0"), library, source, output)
+    }
+
+    @Test
+    func packageRoundTripSurvivesReloadAndRemoval() async throws {
+        try await withTransfer { transfer, library, source, output in
+            let storage = transfer.storage
+            let original = try Data(contentsOf: source.appendingPathComponent("content/loop.mp4"))
+            let item = try await library.importPackage(from: source, using: transfer, approveUpdate: { _, _ in false })
+            let managed = try storage.assetURL(for: item)
+            #expect(try Data(contentsOf: managed) == original)
+            try await VideoImportValidator().validate(managed)
+            let restored = WallpaperLibrary(persistence: .init(metadataURL: storage.metadataURL))
+            restored.load()
+            #expect(restored.wallpapers.first?.package == item.package)
+            let exported = try await transfer.export(item, to: output)
+            let manifest = try WallpaperPackage.load(at: exported, appVersion: "0.1.0")
+            #expect(manifest.id == "org.example.lake" && manifest.tags == ["nature"])
+            #expect(try Data(contentsOf: exported.appendingPathComponent(manifest.entrypoint)) == original)
+            let originalCover = try Data(contentsOf: source.appendingPathComponent("cover.png"))
+            #expect(try Data(contentsOf: exported.appendingPathComponent(manifest.preview)) == originalCover)
+            try restored.removeFiles(for: restored.remove(wallpaperID: item.id), in: storage)
+            #expect(!FileManager.default.fileExists(atPath: managed.path))
+            #expect(try Data(contentsOf: source.appendingPathComponent("content/loop.mp4")) == original)
+            let again = try await restored.importPackage(from: exported, using: transfer, approveUpdate: { _, _ in false })
+            #expect(again.id != item.id && again.package?.contentID == manifest.id)
+        }
+    }
+
+    @Test
+    func legacyVideoExportsWithoutMigrationOrOverwritingDestination() async throws {
+        try await withTransfer { transfer, library, _, output in
+            let storage = transfer.storage
+            let id = UUID()
+            let json = """
+            {"wallpapers":[{"id":"\(id.uuidString)","title":"Old","assetRelativePath":"Library/Old Movie.mp4"}],
+            "assignments":[{"displayID":"desk","wallpaperID":"\(id.uuidString)"}]}
+            """
+            try Data(json.utf8).write(to: storage.metadataURL)
+            library.load()
+            let old = try #require(library.wallpaper(withID: id))
+            let path = try storage.assetURL(for: old)
+            try FileManager.default.copyItem(at: videoFixture(), to: path)
+            let before = try Data(contentsOf: storage.metadataURL)
+            let exported = try await transfer.export(old, to: output)
+            let manifest = try WallpaperPackage.load(at: exported, appVersion: transfer.appVersion)
+            #expect(manifest.title == "Old" && manifest.revision == 1)
+            #expect(try Data(contentsOf: storage.metadataURL) == before)
+            let sentinel = exported.appendingPathComponent("keep.txt")
+            try Data([7]).write(to: sentinel)
+            do {
+                _ = try await transfer.export(old, to: output)
+                Issue.record("Overwrote an existing export")
+            } catch PackageTransferError.destinationExists {}
+            #expect(try Data(contentsOf: sentinel) == Data([7]))
+            try FileManager.default.removeItem(at: sentinel)
+            let new = try await library.importPackage(from: exported, using: transfer, approveUpdate: { _, _ in false })
+            #expect(new.id != id && old.package == nil)
+            #expect(library.wallpaper(withID: id) == old && library.assignments.first?.wallpaperID == id)
+            let copied = try Data(contentsOf: storage.assetURL(for: new))
+            #expect(try Data(contentsOf: path) == copied)
+        }
+    }
+
+    @Test
+    func confirmedUpdatePreservesLocalStateAndRejectsConflicts() async throws {
+        try await withTransfer { transfer, library, source, _ in
+            let first = try await library.importPackage(from: source, using: transfer, approveUpdate: { _, _ in false })
+            let oldURL = try transfer.storage.assetURL(for: first)
+            try library.assign(wallpaperID: first.id, to: makeDisplay(id: "a", name: "Desk", x: 0))
+            _ = try library.updateScalingMode(.fit, for: first.id)
+            let assignments = library.assignments
+            let json = source.appendingPathComponent("manifest.json")
+            do {
+                _ = try await library.importPackage(from: source, using: transfer, approveUpdate: { _, _ in true })
+                Issue.record("Accepted the same revision")
+            } catch PackageTransferError.duplicate {}
+            let newer = manifestFixture.replacingOccurrences(of: "\"revision\": 1", with: "\"revision\": 2")
+            try Data(newer.utf8).write(to: json)
+            do {
+                _ = try await library.importPackage(from: source, using: transfer, approveUpdate: { _, _ in false })
+                Issue.record("Ignored a declined update")
+            } catch is CancellationError {}
+            #expect(FileManager.default.fileExists(atPath: oldURL.path))
+            let updated = try await library.importPackage(from: source, using: transfer, approveUpdate: { _, _ in true })
+            #expect(updated.id == first.id && updated.createdAt == first.createdAt && updated.scalingMode == .fit)
+            #expect(updated.package?.revision == 2 && library.wallpapers.count == 1)
+            #expect(!FileManager.default.fileExists(atPath: oldURL.path))
+            try Data(manifestFixture.utf8).write(to: json)
+            do {
+                _ = try await library.importPackage(from: source, using: transfer, approveUpdate: { _, _ in true })
+                Issue.record("Accepted an older revision")
+            } catch PackageTransferError.older {}
+            library.load()
+            #expect(library.assignments == assignments && library.wallpaper(withID: first.id)?.package == updated.package)
+            #expect(try !library.hasInterruptedPackageTransfer(in: transfer.storage))
+        }
+    }
+
+    @Test
+    func failedPackageMetadataSaveRollsBackOnlyNewInstallation() async throws {
+        try await withTransfer { transfer, library, source, _ in
+            let storage = transfer.storage
+            let old = try await library.importPackage(from: source, using: transfer, approveUpdate: { _, _ in false })
+            let saved = try Data(contentsOf: storage.metadataURL)
+            let backup = storage.rootURL.appendingPathComponent("saved.json")
+            let fm = FileManager.default
+            try fm.moveItem(at: storage.metadataURL, to: backup)
+            try fm.createSymbolicLink(at: storage.metadataURL, withDestinationURL: backup)
+            let newer = manifestFixture.replacingOccurrences(of: "\"revision\": 1", with: "\"revision\": 2")
+            try Data(newer.utf8).write(to: source.appendingPathComponent("manifest.json"))
+            do {
+                _ = try await library.importPackage(from: source, using: transfer, approveUpdate: { _, _ in true })
+                Issue.record("Committed to a redirected metadata file")
+            } catch WallpaperStorageError.invalidManagedPath {}
+            #expect(library.wallpapers == [old])
+            #expect(try Data(contentsOf: backup) == saved)
+            #expect(try !library.hasInterruptedPackageTransfer(in: storage))
+            try await VideoImportValidator().validate(storage.assetURL(for: old))
+        }
+    }
+
+    @Test
+    func packageMediaMustBePlayableEvenWithValidHeader() async throws {
+        try await withTransfer { transfer, library, source, _ in
+            let file = source.appendingPathComponent("content/loop.mp4")
+            let bytes = try Data(contentsOf: file)
+            try Data(bytes.prefix(40)).write(to: file)
+            _ = try WallpaperPackage.load(at: source, appVersion: transfer.appVersion)
+            do {
+                _ = try await library.importPackage(from: source, using: transfer, approveUpdate: { _, _ in false })
+                Issue.record("Accepted a truncated movie")
+            } catch is VideoImportError {}
+            #expect(library.wallpapers.isEmpty)
+            #expect(try !library.hasInterruptedPackageTransfer(in: transfer.storage))
+        }
+    }
+
+    @Test
+    func cancelledPublishAndExclusiveCollisionPreserveOtherFiles() async throws {
+        try await withTransfer { transfer, library, source, _ in
+            let manifest = try await transfer.inspect(source)
+            let staged = try await transfer.stageImport(source, expected: manifest)
+            let parent = transfer.storage.packagesURL
+            let existing = parent.appendingPathComponent("existing.wallpaperstudio")
+            try FileManager.default.createDirectory(at: existing, withIntermediateDirectories: false)
+            #expect(throws: PackageTransferError.destinationExists) { try staged.publish(as: existing.lastPathComponent) }
+            let job = Task { @MainActor in try staged.publish(as: "cancelled.wallpaperstudio") }
+            job.cancel()
+            do {
+                _ = try await job.value
+                Issue.record("Published after cancellation")
+            } catch is CancellationError {}
+            try staged.discard()
+            #expect(try FileManager.default.contentsOfDirectory(atPath: parent.path) == [existing.lastPathComponent])
+            #expect(try library.hasInterruptedPackageTransfer(in: transfer.storage))
+            #expect(FileManager.default.fileExists(atPath: existing.path))
+        }
+    }
+
+    @Test
+    func packageTransferRejectsRedirectedStorageAndManagedExports() async throws {
+        try await withTransfer { transfer, library, source, output in
+            let storage = transfer.storage
+            let fm = FileManager.default
+            try fm.removeItem(at: storage.packagesURL)
+            try fm.createSymbolicLink(at: storage.packagesURL, withDestinationURL: output)
+            do {
+                _ = try await library.importPackage(from: source, using: transfer, approveUpdate: { _, _ in false })
+                Issue.record("Followed a storage link")
+            } catch WallpaperStorageError.invalidManagedPath {}
+            #expect(try fm.contentsOfDirectory(atPath: output.path).isEmpty)
+            do {
+                _ = try await transfer.export(fixture(path: "Library/no.mov"), to: storage.libraryURL)
+                Issue.record("Exported into managed storage")
+            } catch PackageTransferError.invalidDestination {}
+            #expect(library.wallpapers.isEmpty)
+        }
+    }
+}
+
+extension WallpaperStudioTests {
+    @Test
+    func changedStagedPreviewCannotBePublished() async throws {
+        try await withTransfer { transfer, library, source, _ in
+            let manifest = try await transfer.inspect(source)
+            let staged = try await transfer.stageImport(source, expected: manifest)
+            let preview = staged.url.appendingPathComponent(staged.manifest.preview)
+            try Data([0]).write(to: preview, options: .atomic)
+            #expect(throws: PackageTransferError.changed) { try staged.publish(as: "bad.wallpaperstudio") }
+            try staged.discard()
+            #expect(try !library.hasInterruptedPackageTransfer(in: transfer.storage))
+        }
+    }
+}

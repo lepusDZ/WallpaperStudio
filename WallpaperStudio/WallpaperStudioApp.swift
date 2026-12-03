@@ -10,6 +10,8 @@ struct WallpaperStudioApp: App {
                 engine: appDelegate.wallpaperEngine,
                 library: appDelegate.wallpaperLibrary,
                 onImport: appDelegate.importWallpaper,
+                onImportPackage: appDelegate.importPackage,
+                onExport: appDelegate.exportPackage,
                 onApply: appDelegate.applyWallpaper(_:to:),
                 onClear: appDelegate.clearWallpaper(for:),
                 onRemove: appDelegate.removeWallpaper,

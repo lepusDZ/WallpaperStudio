@@ -14,6 +14,7 @@ struct Wallpaper: Identifiable, Codable, Hashable, Sendable {
     var title: String
 
     let assetRelativePath: String
+    let package: PackageReceipt?
     let originalFilename: String
     let originalFileExtension: String
     let type: WallpaperType
@@ -33,6 +34,7 @@ struct Wallpaper: Identifiable, Codable, Hashable, Sendable {
         assetRelativePath: String,
         originalFilename: String,
         originalFileExtension: String,
+        package: PackageReceipt? = nil,
         type: WallpaperType = .video,
         scalingMode: WallpaperScalingMode = .fill,
         createdAt: Date,
@@ -40,6 +42,7 @@ struct Wallpaper: Identifiable, Codable, Hashable, Sendable {
     ) {
         self.id = id
         self.title = title
+        self.package = package
         self.assetRelativePath = assetRelativePath
         self.originalFilename = originalFilename
         self.originalFileExtension = originalFileExtension
@@ -67,6 +70,7 @@ struct Wallpaper: Identifiable, Codable, Hashable, Sendable {
             forKey: .title
         )
 
+        package = try container.decodeIfPresent(PackageReceipt.self, forKey: .package)
         assetRelativePath =
             try container.decode(
                 String.self,

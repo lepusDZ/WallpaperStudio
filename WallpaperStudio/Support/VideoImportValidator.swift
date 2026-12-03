@@ -1,7 +1,18 @@
 import AVFoundation
 import Foundation
 
-struct VideoImportValidator {
+extension AVURLAsset {
+    static func wallpaperMovie(_ url: URL) -> AVURLAsset {
+        guard url.deletingLastPathComponent().pathExtension == "wallpaperstudio" else {
+            return AVURLAsset(url: url)
+        }
+        return AVURLAsset(url: url, options: [
+            AVURLAssetReferenceRestrictionsKey: AVAssetReferenceRestrictions.forbidAll.rawValue
+        ])
+    }
+}
+
+struct VideoImportValidator: Sendable {
 
     func validate(
         _ url: URL
@@ -27,9 +38,7 @@ struct VideoImportValidator {
             throw VideoImportError.fileNotReadable
         }
 
-        let asset = AVURLAsset(
-            url: url
-        )
+        let asset = AVURLAsset.wallpaperMovie(url)
 
         do {
             let isPlayable =
@@ -49,6 +58,9 @@ struct VideoImportValidator {
             guard !videoTracks.isEmpty else {
                 throw VideoImportError.noVideoTrack
             }
+            try Task.checkCancellation()
+        } catch is CancellationError {
+            throw CancellationError()
         } catch let error as VideoImportError {
             throw error
         } catch {

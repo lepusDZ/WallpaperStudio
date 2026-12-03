@@ -49,7 +49,7 @@ struct WallpaperPreview: NSViewRepresentable {
     func makeNSView(context: Context) -> PlayerView {
         let view = PlayerView(frame: .zero)
         view.onWindowClose = onWindowClose
-        let player = AVPlayer(url: url)
+        let player = AVPlayer(playerItem: AVPlayerItem(asset: AVURLAsset.wallpaperMovie(url)))
         player.isMuted = true
         view.playbackView.player = player
         player.play()

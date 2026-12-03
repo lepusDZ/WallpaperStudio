@@ -46,9 +46,7 @@ final class VideoWallpaperRenderer {
             "Loading video: \(sourceURL.lastPathComponent, privacy: .public)"
         )
 
-        let playerItem = AVPlayerItem(
-            url: sourceURL
-        )
+        let playerItem = AVPlayerItem(asset: AVURLAsset.wallpaperMovie(sourceURL))
 
         self.init(
             playerItem: playerItem,

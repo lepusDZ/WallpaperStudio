@@ -14,11 +14,13 @@ struct ContentView: View {
     @ObservedObject var engine: WallpaperEngine
     @ObservedObject var library: WallpaperLibrary
     let onImport: () -> Void
+    let onImportPackage: () -> Void
+    let onExport: (Wallpaper) -> Void
     let onApply: (UUID, DisplayID) -> Void
     let onClear: (DisplayID) -> Void
     let onRemove: (UUID) -> Void
     let onScalingModeChange: (UUID, WallpaperScalingMode) -> Void
-    let thumbnailURL: (UUID) -> URL
+    let thumbnailURL: (Wallpaper) -> URL
     let assetURL: (Wallpaper) -> URL?
 
     @State private var selection = LibrarySelection()
@@ -59,8 +61,13 @@ struct ContentView: View {
         }
         .toolbar {
             Button("Displays", systemImage: "display.2") { showDisplays = true }
-            if !library.wallpapers.isEmpty {
-                Button("Import", systemImage: "plus", action: onImport)
+            if let task = library.packageTask {
+                Button("Cancel Transfer", systemImage: "xmark.circle") { task.cancel() }
+            } else if !library.wallpapers.isEmpty {
+                Menu("Import", systemImage: "plus") {
+                    Button("Import Video…", action: onImport)
+                    Button("Import Package…", action: onImportPackage)
+                }
             }
             SettingsLink { Label("Settings", systemImage: "gearshape") }
             Button("Wallpaper Details", systemImage: "sidebar.trailing") { showInspector.toggle() }
@@ -104,6 +111,8 @@ struct ContentView: View {
                     Label("No Wallpapers", systemImage: "photo.on.rectangle")
                 } actions: {
                     Button("Import Video…", action: onImport)
+                    Button("Import Package…", action: onImportPackage)
+                        .disabled(library.packageTask != nil)
                 }
             } else if items.isEmpty {
                 ContentUnavailableView.search(text: query)
@@ -111,7 +120,7 @@ struct ContentView: View {
                 ScrollView {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 205, maximum: 320), spacing: 12)], spacing: 12) {
                         ForEach(items) { wallpaper in
-                            WallpaperLibraryCell(wallpaper: wallpaper, thumbnailURL: thumbnailURL(wallpaper.id),
+                            WallpaperLibraryCell(wallpaper: wallpaper, thumbnailURL: thumbnailURL(wallpaper),
                                 selected: selection.wallpaperID == wallpaper.id,
                                 applied: !assignedDisplays(wallpaper).isEmpty) {
                                 selection.select(wallpaper.id)
@@ -121,7 +130,7 @@ struct ContentView: View {
                                     selection.select(wallpaper.id)
                                     showInspector = true
                                 }
-                                removeButton(wallpaper)
+                                fileActions(wallpaper)
                             }
                         }
                     }
@@ -136,7 +145,11 @@ struct ContentView: View {
         engine.displays.filter { engine.wallpaperAssignments[$0.id]?.id == wallpaper.id }
     }
 
-    private func removeButton(_ wallpaper: Wallpaper) -> some View {
+    @ViewBuilder
+    private func fileActions(_ wallpaper: Wallpaper) -> some View {
+        Button("Export Package…") { onExport(wallpaper) }
+            .disabled(library.packageTask != nil || library.missingAssetIDs.contains(wallpaper.id))
+        Divider()
         Button("Remove from Library…", role: .destructive) { pendingRemoval = wallpaper }
     }
 
@@ -149,14 +162,14 @@ struct ContentView: View {
                     Color.black.aspectRatio(16.0 / 9, contentMode: .fit)
                         .overlay {
                             WallpaperPreview(url: url) { selection.previewID = nil }
-                                .id(wallpaper.id)
+                                .id(url)
                         }
                     Button("Close Preview") { selection.previewID = nil }
                 } else {
                     Button {
                         selection.previewID = wallpaper.id
                     } label: {
-                        WallpaperThumbnailView(thumbnailURL: thumbnailURL(wallpaper.id))
+                        WallpaperThumbnailView(thumbnailURL: thumbnailURL(wallpaper))
                             .clipShape(.rect(cornerRadius: 6))
                             .overlay {
                                 Image(systemName: "play.fill").foregroundStyle(.white)
@@ -169,7 +182,7 @@ struct ContentView: View {
                 HStack {
                     Text(wallpaper.title).font(.title2.bold()).textSelection(.enabled)
                     Spacer()
-                    Menu { removeButton(wallpaper) } label: {
+                    Menu { fileActions(wallpaper) } label: {
                         Label("Wallpaper Options", systemImage: "ellipsis.circle")
                     }
                     .menuStyle(.borderlessButton).labelStyle(.iconOnly).fixedSize()
@@ -254,7 +267,7 @@ struct ContentView: View {
                     let wallpaper = engine.wallpaperAssignments[display.id]
                     HStack(spacing: 12) {
                         if let wallpaper {
-                            WallpaperThumbnailView(thumbnailURL: thumbnailURL(wallpaper.id))
+                            WallpaperThumbnailView(thumbnailURL: thumbnailURL(wallpaper))
                                 .frame(width: 72).clipShape(.rect(cornerRadius: 4))
                         } else {
                             Image(systemName: "display").frame(width: 72)

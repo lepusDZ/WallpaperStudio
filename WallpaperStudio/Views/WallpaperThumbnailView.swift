@@ -16,12 +16,25 @@ actor ThumbnailCache {
 
     init() { images.totalCostLimit = 48 * 1024 * 1024 }
 
+    private func imageSource(_ url: URL) -> CGImageSource? {
+        let folder = url.deletingLastPathComponent()
+        guard folder.pathExtension == "wallpaperstudio" else {
+            return CGImageSourceCreateWithURL(url as CFURL, nil)
+        }
+        guard let bytes = try? LocalDirectory.open(folder).read(url.lastPathComponent, limit: 8 * 1024 * 1024)
+        else { return nil }
+        return CGImageSourceCreateWithData(bytes as CFData, nil)
+    }
+
     func image(at url: URL, revision: Int) -> CGImage? {
         if let entry = images.object(forKey: url as NSURL), entry.revision == revision { return entry.image }
         guard !Task.isCancelled,
               (try? WallpaperStorage.validateFile(url)) != nil,
-              let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let image = CGImageSourceCreateImageAtIndex(source, 0, [
+              let source = imageSource(url),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                  kCGImageSourceCreateThumbnailFromImageAlways: true,
+                  kCGImageSourceCreateThumbnailWithTransform: true,
+                  kCGImageSourceThumbnailMaxPixelSize: 1280,
                   kCGImageSourceShouldCacheImmediately: true
               ] as CFDictionary) else { return nil }
         guard !Task.isCancelled else { return nil }

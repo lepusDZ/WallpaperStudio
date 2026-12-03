@@ -116,3 +116,93 @@ extension stat {
     var isSingleFile: Bool { st_mode & mode_t(S_IFMT) == mode_t(S_IFREG) && st_nlink == 1 }
     var isFolder: Bool { st_mode & mode_t(S_IFMT) == mode_t(S_IFDIR) }
 }
+
+extension LocalDirectory {
+    struct Identity: Equatable, Sendable {
+        let device: dev_t
+        let inode: ino_t
+
+        init(_ value: stat) {
+            device = value.st_dev
+            inode = value.st_ino
+        }
+    }
+
+    func makeDirectory(_ name: String) throws {
+        try check(name)
+        guard mkdirat(fd, name, 0o700) == 0 else { throw POSIXError.current }
+    }
+
+    func removeEmptyDirectory(_ name: String) throws {
+        try check(name)
+        guard unlinkat(fd, name, AT_REMOVEDIR) == 0 else { throw POSIXError.current }
+    }
+
+    /// Rename within one open parent. Never fall back to a check-then-replace operation.
+    func publish(_ name: String, as destination: String) throws {
+        try check(name)
+        try check(destination)
+        guard renameatx_np(fd, name, fd, destination, UInt32(RENAME_EXCL)) == 0 else {
+            if errno == EEXIST || errno == ENOTEMPTY { throw PackageTransferError.destinationExists }
+            throw POSIXError.current
+        }
+    }
+
+    private func createFile(_ name: String) throws -> FileHandle {
+        try check(name)
+        let file = openat(fd, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard file >= 0 else { throw POSIXError.current }
+        return FileHandle(fileDescriptor: file, closeOnDealloc: true)
+    }
+
+    func write(_ data: Data, to name: String) throws {
+        let file = try createFile(name)
+        try file.write(contentsOf: data)
+        try file.close()
+    }
+
+    /// Only validated components are traversed, one descriptor at a time.
+    func copyFile(_ path: String, into target: LocalDirectory, as name: String, limit: Int64) throws {
+        var directory = self
+        var parts = path.components(separatedBy: "/")
+        let leaf = parts.removeLast()
+        let device = try info().st_dev
+        for part in parts {
+            directory = try directory.child(part)
+            guard try directory.info().st_dev == device else { throw PackageTransferError.changed }
+        }
+        guard let before = try directory.info(leaf), before.isSingleFile,
+              before.st_dev == device, before.st_size > 0, before.st_size <= limit else {
+            throw PackageTransferError.changed
+        }
+        let source = openat(directory.fd, leaf, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW)
+        guard source >= 0 else { throw POSIXError.current }
+        let input = FileHandle(fileDescriptor: source, closeOnDealloc: true)
+        defer { try? input.close() }
+        var opened = stat()
+        guard fstat(source, &opened) == 0, opened.isSingleFile,
+              Identity(opened) == Identity(before), opened.st_size == before.st_size else {
+            throw PackageTransferError.changed
+        }
+        let output = try target.createFile(name)
+        var remaining = opened.st_size
+        while remaining > 0 {
+            try Task.checkCancellation()
+            guard let bytes = try input.read(upToCount: min(Int(remaining), 1024 * 1024)),
+                  !bytes.isEmpty else { throw PackageTransferError.changed }
+            try output.write(contentsOf: bytes)
+            remaining -= Int64(bytes.count)
+        }
+        try output.close()
+        var after = stat()
+        guard fstat(source, &after) == 0, after.st_size == opened.st_size,
+              after.st_mtimespec.tv_sec == opened.st_mtimespec.tv_sec,
+              after.st_mtimespec.tv_nsec == opened.st_mtimespec.tv_nsec else {
+            throw PackageTransferError.changed
+        }
+    }
+}
+
+private extension POSIXError {
+    static var current: POSIXError { POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+}

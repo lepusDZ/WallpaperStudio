@@ -18,6 +18,7 @@ final class AppDelegate:
         VideoThumbnailGenerator()
 
 
+    private var packageChanges: DispatchSourceFileSystemObject?
     private var libraryChanges: DispatchSourceFileSystemObject?
     private var thumbnailChanges: DispatchSourceFileSystemObject?
     private var thumbnailTask: Task<Void, Never>?
@@ -79,6 +80,9 @@ final class AppDelegate:
         }
 
         wallpaperLibrary.load()
+        packageChanges = observeDirectory(wallpaperStorage.packagesURL) { [weak self] in
+            self?.refreshAssetAvailability()
+        }
         libraryChanges = observeDirectory(wallpaperStorage.libraryURL) { [weak self] in
             self?.refreshAssetAvailability()
         }
@@ -104,6 +108,7 @@ final class AppDelegate:
         }
 
         restorePersistedAssignments()
+        checkPackageRecovery()
         #if DEBUG
         let environment = ProcessInfo.processInfo.environment
         if environment["WALLPAPER_STUDIO_FULLSCREEN_POLICY"] == "1" {
@@ -138,6 +143,9 @@ final class AppDelegate:
         fullscreenExperiment?.cancel()
         fullscreenExperiment = nil
         #endif
+        wallpaperLibrary.packageTask?.cancel()
+        packageChanges?.cancel()
+        packageChanges = nil
         libraryChanges?.cancel()
         libraryChanges = nil
         thumbnailChanges?.cancel()
@@ -232,6 +240,8 @@ final class AppDelegate:
             do {
                 try wallpaperLibrary.removeFiles(for: wallpaper, in: wallpaperStorage)
             } catch {
+                presentError(title: "Managed Files Retained",
+                             message: "The wallpaper was removed from the library. Some managed files could not be deleted.")
                 Logger.storage.error(
                     "Removed wallpaper metadata but could not delete its managed asset: \(error.localizedDescription, privacy: .public)"
                 )
@@ -311,6 +321,14 @@ final class AppDelegate:
                         createdAt: now,
                         updatedAt: now
                     )
+
+                do {
+                    try Task.checkCancellation()
+                    try await videoImportValidator.validate(wallpaperStorage.assetURL(for: wallpaper))
+                } catch {
+                    try wallpaperStorage.removeAsset(for: wallpaper)
+                    throw error
+                }
 
                 do {
                     try await videoThumbnailGenerator.generate(
@@ -513,7 +531,7 @@ final class AppDelegate:
     // MARK: - Thumbnails
 
     private func generateMissingThumbnails() async {
-        for wallpaper in wallpaperLibrary.wallpapers {
+        for wallpaper in wallpaperLibrary.wallpapers where wallpaper.package == nil {
             guard !Task.isCancelled else { return }
             guard let thumbnailURL = try? wallpaperStorage.writableThumbnailURL(for: wallpaper.id) else { continue }
 
@@ -557,4 +575,80 @@ final class AppDelegate:
         alert.runModal()
     }
 
+}
+
+extension AppDelegate {
+    private func checkPackageRecovery() {
+        do {
+            guard try wallpaperLibrary.hasInterruptedPackageTransfer(in: wallpaperStorage) else { return }
+            let alert = NSAlert()
+            alert.messageText = "Check your wallpaper packages"
+            alert.informativeText = "Some package files are missing or unlinked. Review the Packages folder and restore missing files from a backup before removing any copies."
+            alert.addButton(withTitle: "Show Packages")
+            alert.addButton(withTitle: "Later")
+            if alert.runModal() == .alertFirstButtonReturn {
+                NSWorkspace.shared.open(wallpaperStorage.packagesURL)
+            }
+        } catch {
+            presentError(title: "Could Not Check Packages", message: error.localizedDescription)
+        }
+    }
+
+    func importPackage() { choosePackageFolder(exporting: nil) }
+    func exportPackage(_ item: Wallpaper) { choosePackageFolder(exporting: item) }
+
+    private func choosePackageFolder(exporting item: Wallpaper?) {
+        guard wallpaperLibrary.packageTask == nil else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = item != nil
+        panel.treatsFilePackagesAsDirectories = true
+        panel.resolvesAliases = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = item == nil ? "Import" : "Export"
+        panel.message = item == nil ? "Choose a .wallpaperstudio folder." :
+            "Choose a folder for the exported package. Existing packages are kept."
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String else {
+            presentError(title: "Package Transfer", message: PackageTransferError.unavailableVersion.localizedDescription)
+            return
+        }
+        let transfer = VideoPackageTransfer(storage: wallpaperStorage, appVersion: version)
+        wallpaperLibrary.packageTask = Task { [weak self] in
+            guard let self else { return }
+            defer { self.wallpaperLibrary.packageTask = nil }
+            do {
+                if let item {
+                    let result = try await transfer.export(item, to: url)
+                    NSWorkspace.shared.activateFileViewerSelecting([result])
+                } else {
+                    _ = try await self.wallpaperLibrary.importPackage(
+                        from: url, using: transfer,
+                        approveUpdate: { current, incoming in
+                            let alert = NSAlert()
+                            alert.messageText = "Update “\(current.title)” to revision \(incoming.revision)?"
+                            alert.informativeText = "Only continue if you trust this source. The package ID does not verify the author. Your displays and scaling are kept."
+                            alert.addButton(withTitle: "Cancel")
+                            alert.addButton(withTitle: "Update")
+                            return alert.runModal() == .alertSecondButtonReturn
+                        },
+                        didCommit: { item in
+                            let displays = self.wallpaperEngine.wallpaperAssignments.compactMap {
+                                $0.value.id == item.id ? $0.key : nil
+                            }
+                            for display in displays {
+                                self.wallpaperEngine.assignWallpaper(item, to: display)
+                            }
+                            self.refreshAssetAvailability()
+                        }
+                    )
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                self.presentError(title: "Package Transfer", message: error.localizedDescription)
+            }
+        }
+    }
 }

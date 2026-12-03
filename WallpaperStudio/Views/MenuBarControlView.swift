@@ -6,7 +6,7 @@ struct MenuBarControlView: View {
     @ObservedObject var library: WallpaperLibrary
     let onApply: (UUID, DisplayID) -> Void
     let onClearWallpaper: (DisplayID) -> Void
-    let thumbnailURL: (UUID) -> URL
+    let thumbnailURL: (Wallpaper) -> URL
 
     @Environment(\.openWindow) private var openWindow
     @State private var target: WallpaperDisplayTarget?
@@ -73,7 +73,7 @@ struct MenuBarControlView: View {
         let common = assigned.count == ids.count && Set(assigned.map(\.id)).count == 1 ? assigned.first : nil
         return HStack(spacing: 10) {
             if let common {
-                WallpaperThumbnailView(thumbnailURL: thumbnailURL(common.id))
+                WallpaperThumbnailView(thumbnailURL: thumbnailURL(common))
                     .frame(width: 96).clipShape(.rect(cornerRadius: 5))
             }
             VStack(alignment: .leading, spacing: 3) {
@@ -108,7 +108,7 @@ struct MenuBarControlView: View {
             destination?.apply(wallpaper.id, connected: connected, presented: presented, using: onApply)
         } label: {
             VStack(alignment: .leading, spacing: 5) {
-                WallpaperThumbnailView(thumbnailURL: thumbnailURL(wallpaper.id))
+                WallpaperThumbnailView(thumbnailURL: thumbnailURL(wallpaper))
                     .clipShape(.rect(cornerRadius: 5))
                 HStack(spacing: 3) {
                     if applied { Image(systemName: "checkmark").foregroundStyle(.tint) }

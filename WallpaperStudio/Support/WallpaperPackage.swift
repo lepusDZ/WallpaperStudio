@@ -7,23 +7,23 @@ enum PackageValidationError: Error, Equatable {
     case invalidTree, invalidVideo, invalidPreview
 }
 
-/// Read-only metadata. Paths are relative names, never durable access tokens.
-struct WallpaperPackage: Decodable, Sendable {
+/// Paths are relative names, never durable access tokens.
+struct WallpaperPackage: Codable, Equatable, Sendable {
     let schemaVersion: Int
     let id: String
     let revision: Int32
     let title: String
     let author: String
     let type: String
-    let entrypoint: String
-    let preview: String
+    var entrypoint: String
+    var preview: String
     let tags: [String]?
     let minimumAppVersion: String
 
     private typealias Failure = PackageValidationError
     private static let manifestLimit = 64 * 1024
     private static let previewLimit = 8 * 1024 * 1024
-    private static let totalLimit: Int64 = 8 * 1024 * 1024 * 1024
+    static let totalLimit: Int64 = 8 * 1024 * 1024 * 1024
 
     private struct Header: Decodable { let schemaVersion: Int }
 

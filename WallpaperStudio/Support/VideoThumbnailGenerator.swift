@@ -15,9 +15,14 @@ struct VideoThumbnailGenerator: Sendable {
         from videoURL: URL,
         to destinationURL: URL
     ) async throws {
-        let asset = AVURLAsset(
-            url: videoURL
-        )
+        let data = try await jpeg(from: videoURL)
+        try Task.checkCancellation()
+        try WallpaperStorage.validateFile(destinationURL)
+        try data.write(to: destinationURL, options: .atomic)
+    }
+
+    func jpeg(from videoURL: URL) async throws -> Data {
+        let asset = AVURLAsset.wallpaperMovie(videoURL)
 
         let duration =
             try await asset.load(
@@ -42,11 +47,7 @@ struct VideoThumbnailGenerator: Sendable {
             )
 
         try Task.checkCancellation()
-        try WallpaperStorage.validateFile(destinationURL)
-        try Self.writeJPEG(
-            result.image,
-            to: destinationURL
-        )
+        return try Self.encodeJPEG(result.image)
     }
 
     private static func thumbnailTime(
@@ -71,10 +72,7 @@ struct VideoThumbnailGenerator: Sendable {
         )
     }
 
-    private static func writeJPEG(
-        _ image: CGImage,
-        to url: URL
-    ) throws {
+    private static func encodeJPEG(_ image: CGImage) throws -> Data {
         let data = NSMutableData()
 
         guard let destination =
@@ -107,10 +105,7 @@ struct VideoThumbnailGenerator: Sendable {
                 .couldNotWriteImage
         }
 
-        try (data as Data).write(
-            to: url,
-            options: .atomic
-        )
+        return data as Data
     }
 }
 

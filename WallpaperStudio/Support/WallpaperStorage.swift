@@ -39,6 +39,13 @@ struct WallpaperStorage: Sendable {
         )
     }
 
+    func thumbnailURL(for item: Wallpaper) -> URL {
+        if let receipt = item.package, let folder = try? receipt.root(for: item, in: self) {
+            return folder.appendingPathComponent(receipt.cover)
+        }
+        return thumbnailURL(for: item.id)
+    }
+
     func writableThumbnailURL(for id: UUID) throws -> URL {
         let url = thumbnailURL(for: id)
         try Self.validateFile(url)
@@ -117,6 +124,9 @@ struct WallpaperStorage: Sendable {
     func assetURL(
         for wallpaper: Wallpaper
     ) throws -> URL {
+        if let receipt = wallpaper.package {
+            return try receipt.fileURL(for: wallpaper, in: self, preview: false)
+        }
         let parts = wallpaper.assetRelativePath.components(separatedBy: "/")
         guard parts.count == 2, parts[0] == "Library", !parts[1].isEmpty,
               !parts[1].hasPrefix("."), !parts[1].contains("\0"),
@@ -142,6 +152,10 @@ struct WallpaperStorage: Sendable {
     }
 
     func removeAsset(for wallpaper: Wallpaper) throws {
+        if let receipt = wallpaper.package {
+            try receipt.remove(for: wallpaper, in: self)
+            return
+        }
         let url = try assetURL(for: wallpaper)
         try LocalDirectory.open(libraryURL).unlinkFile(url.lastPathComponent)
     }

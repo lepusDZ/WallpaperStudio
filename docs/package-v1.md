@@ -47,11 +47,54 @@ object keys. Schema 1 uses Foundation JSONDecoder semantics.
   A single PNG or JPEG must match its extension, decode with Image I/O and fit
   within 8192 pixels per side and 16,777,216 pixels total.
 
-The read-only loader expects a stable directory and runs synchronous work off
-the UI thread when invoked by a future caller. It checks the root and manifest,
-schema, fields, compatibility, paths, tree in sorted order, video header and
-preview, stopping on the first error. File system failures are reported as
-invalid input. Cancellation propagates separately. Validation is a snapshot,
-not a grant of trust. No playback, network access, library import or deletion
-is authorized by a result. Before future import, revalidate a private copy and
-check playability and video tracks separately. A header cannot prove decodability.
+The read-only loader expects a stable directory. Transfer work calls it outside
+the main actor. It checks the root and manifest, schema, fields, compatibility,
+paths, tree in sorted order, video header and preview. Validation describes one
+snapshot. It does not authenticate a publisher or guarantee playback. Transfers
+check the staged package with the same loader and ask AVFoundation for
+playability and a video track. Package movies use AVFoundation reference
+restrictions during validation, thumbnail generation, preview and playback.
+
+## Storage and exchange
+
+Raw imports keep the original `Library/<UUID>.<extension>` representation.
+Legacy names and display identities still decode. No bulk rewrite is required.
+On export the title is bounded to 160 bytes, author defaults to Unknown and the
+revision is 1. The stable ID is `local.wallpaperstudio.w` plus the first 16 bytes
+of SHA-256 of the uppercase local UUID string, in lowercase hex. This is a
+per-entry identifier, not a content checksum. Reimport creates a package entry
+separate from the raw entry. Local scaling and display choices never travel.
+
+Package entries add an optional receipt to Library.json. A fresh installation
+token and the local UUID select a unique directory under Packages. The manifest
+is re-encoded with schema 1 fields, preserving content ID, revision, title,
+author, tags and minimum app version. Unknown fields are dropped. Only the movie
+and preview bytes are copied, under flat names such as movie.mp4 and preview.png.
+The cover is used directly for library and menu thumbnails. Export uses the
+content ID as the directory basename and refuses existing destinations. Export
+outside managed storage and outside any package. No archives are opened.
+
+The app cannot authenticate local sources. A matching ID with an equal or lower
+revision is rejected. A higher revision requires explicit approval, even when
+the author text matches. The saved UUID, creation date, scaling and display
+assignments survive. The new title and media come from the approved revision.
+
+## Interrupted transfers
+
+The destination must support exclusive same-directory rename. A hidden
+`.ws-stage-<UUID>.wallpaperstudio` sibling holds the copy during validation.
+The app checks cancellation between chunks, around validation and before
+publication. The metadata save is the import commit point. A cancelled or failed
+save rolls back the new directory. An update retires the old directory only
+after the new metadata is saved. Cleanup checks the directory and its allowed
+files and reports failures. Publication and metadata are separate filesystem
+operations. They do not provide a single power-loss transaction.
+
+After a crash, Library.json selects the active revision. Startup flags extra
+package directories for review, including interrupted staging. It never deletes
+them based on absence from the index. Check the current wallpaper first, then
+move a complete unlinked copy outside managed storage before trying Import
+Package. Keep backups if metadata is damaged. An interrupted export can leave
+a hidden staging directory in the chosen external folder. Inspect it there
+with Finder (Command-Shift-period). The app does not scan external folders on
+launch. No background process owns or cleans up the exported package.
