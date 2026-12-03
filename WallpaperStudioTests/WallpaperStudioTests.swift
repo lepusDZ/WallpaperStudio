@@ -1,5 +1,6 @@
 import AVFoundation
 import Cocoa
+import Darwin
 import ServiceManagement
 import Testing
 
@@ -1512,5 +1513,171 @@ struct LoginItemPreferenceTests {
         #expect(preference.isEnabled)
         #expect(preference.failure == nil)
         #expect(service.requests == [true])
+    }
+}
+
+extension WallpaperStudioTests {
+    private typealias PackageError = PackageValidationError
+
+    private var manifestFixture: String {
+        """
+        {
+          "schemaVersion": 1, "id": "org.example.lake", "revision": 1,
+          "title": "Lake", "author": "Example", "type": "video",
+          "entrypoint": "content/loop.mp4", "preview": "cover.png",
+          "tags": ["nature"], "minimumAppVersion": "0.1.0"
+        }
+        """
+    }
+
+    private func withPackage(_ test: (URL) throws -> Void) throws {
+        let fm = FileManager.default
+        let parent = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let root = parent.appendingPathComponent("Lake.wallpaperstudio", isDirectory: true)
+        try fm.createDirectory(at: root.appendingPathComponent("content"), withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: parent) }
+        try Data(manifestFixture.utf8).write(to: root.appendingPathComponent("manifest.json"))
+        try fm.copyItem(at: videoFixture(), to: root.appendingPathComponent("content/loop.mp4"))
+        let png = try #require(Data(base64Encoded:
+            "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADklEQVR4nGNgYGBgYAAAAAYAAXKCmeoAAAAASUVORK5CYII="))
+        try png.write(to: root.appendingPathComponent("cover.png"))
+        try test(root)
+    }
+
+    @Test
+    func validPackageReadsOnlyDeclaredFiles() throws {
+        try withPackage { root in
+            let result = try WallpaperPackage.load(at: root, appVersion: "0.1.0")
+            #expect(result.id == "org.example.lake")
+            #expect(result.revision == 1 && result.tags == ["nature"])
+            #expect(result.entrypoint == "content/loop.mp4")
+            let siblings = try FileManager.default.contentsOfDirectory(atPath: root.deletingLastPathComponent().path)
+            #expect(siblings == ["Lake.wallpaperstudio"])
+        }
+    }
+
+    @Test
+    func packageSchemaIdentityAndVersionRules() throws {
+        let cases: [(String, String, PackageError)] = [
+            ("{", "!", .invalidManifest),
+            ("\"schemaVersion\": 1", "\"schemaVersion\": 2", .unsupportedSchema),
+            ("\"revision\": 1", "\"revision\": 0", .invalidMetadata),
+            ("org.example.lake", "org..lake", .invalidID),
+            ("org.example.lake", "org.-lake", .invalidID),
+            ("org.example.lake", "00000000-0000-0000-0000-000000000000", .invalidID),
+            ("org.example.lake", "org.Example", .invalidID),
+            ("video", "web", .unsupportedType), ("video", "scene", .unsupportedType),
+            ("0.1.0", "0.10.0", .newerAppRequired), ("0.1.0", "0.01.0", .invalidVersion),
+            ("0.1.0", "0.1.0-beta", .invalidVersion),
+            ("cover.png", "../cover.png", .invalidPath), ("cover.png", "cover.svg", .invalidPath)
+        ]
+        for (old, new, error) in cases {
+            let data = Data(manifestFixture.replacingOccurrences(of: old, with: new).utf8)
+            #expect(throws: error) { try WallpaperPackage.validate(data, appVersion: "0.9.0") }
+        }
+        let noTags = manifestFixture.replacingOccurrences(of: "\"tags\": [\"nature\"],", with: "")
+        let result = try WallpaperPackage.validate(Data(noTags.utf8), appVersion: "0.10.0")
+        #expect(result.tags == nil)
+    }
+
+    @Test
+    func packageRejectsAmbiguousPaths() throws {
+        for path in ["/tmp/a.mp4", "file:///a.mp4", "C:/a.mp4", "a\\\\b.mp4", "./a.mp4",
+                     "a//b.mp4", "a/../b.mp4", "%2e%2e/a.mp4", "a\\u0000.mp4", "a.mov.exe",
+                     "a/b/c/d/e/f/g/h/i.mp4", "café.mp4", "cafe\u{301}.mp4"] {
+            let json = manifestFixture.replacingOccurrences(of: "content/loop.mp4", with: path)
+            #expect(throws: PackageError.invalidPath) {
+                try WallpaperPackage.validate(Data(json.utf8), appVersion: "0.1.0")
+            }
+        }
+    }
+
+    @Test
+    func packageRejectsMissingFilesAndLinksAtEveryLevel() throws {
+        let fm = FileManager.default
+        for path in ["manifest.json", "content", "content/loop.mp4", "cover.png"] {
+            try withPackage { root in
+                let item = root.appendingPathComponent(path)
+                let outside = root.deletingLastPathComponent().appendingPathComponent("outside")
+                try fm.moveItem(at: item, to: outside)
+                let error: PackageError = path == "manifest.json" ? .invalidManifest : .invalidTree
+                #expect(throws: error) { try WallpaperPackage.load(at: root, appVersion: "0.1.0") }
+                try fm.createSymbolicLink(at: item, withDestinationURL: outside)
+                #expect(throws: error) { try WallpaperPackage.load(at: root, appVersion: "0.1.0") }
+                #expect(fm.fileExists(atPath: outside.path))
+            }
+        }
+        try withPackage { root in
+            let alias = root.deletingLastPathComponent().appendingPathComponent("Alias.wallpaperstudio")
+            try fm.createSymbolicLink(at: alias, withDestinationURL: root)
+            #expect(throws: PackageError.invalidRoot) { try WallpaperPackage.load(at: alias, appVersion: "0.1.0") }
+            let extra = root.appendingPathComponent("hidden")
+            try fm.createSymbolicLink(at: extra, withDestinationURL: root)
+            #expect(throws: PackageError.invalidTree) { try WallpaperPackage.load(at: root, appVersion: "0.1.0") }
+            try fm.removeItem(at: extra)
+            try fm.linkItem(at: root.appendingPathComponent("cover.png"),
+                            to: root.deletingLastPathComponent().appendingPathComponent("outside"))
+            #expect(throws: PackageError.invalidTree) { try WallpaperPackage.load(at: root, appVersion: "0.1.0") }
+        }
+    }
+
+    @Test
+    func packageRejectsInvalidMediaAndOversizedInputs() throws {
+        let wide = try #require(Data(base64Encoded:
+            "iVBORw0KGgoAAAANSUhEUgAAIAEAAAABCAAAAAC84hSCAAAAH0lEQVR4nO3BAQ0AAADCoPdPbQ43oAAAAAAAAACAfwMgAgABp80LZwAAAABJRU5ErkJggg=="))
+        let cases: [(String, Data, PackageError)] = [
+            ("manifest.json", Data(repeating: 32, count: 65537), .invalidManifest),
+            ("content/loop.mp4", Data(repeating: 1, count: 32), .invalidVideo),
+            ("cover.png", Data([1, 2]), .invalidPreview),
+            ("cover.png", wide, .invalidPreview),
+            ("cover.png", Data(repeating: 1, count: 8 * 1024 * 1024 + 1), .invalidPreview)
+        ]
+        for (path, bytes, error) in cases {
+            try withPackage { root in
+                try bytes.write(to: root.appendingPathComponent(path))
+                #expect(throws: error) { try WallpaperPackage.load(at: root, appVersion: "0.1.0") }
+            }
+        }
+    }
+
+    @Test
+    func packageRejectsSpecialFilesAndCaseAliases() throws {
+        let fm = FileManager.default
+        try withPackage { root in
+            let video = root.appendingPathComponent("content/loop.mp4")
+            try fm.removeItem(at: video)
+            try #require(mkfifo(video.path, 0o600) == 0)
+            #expect(throws: PackageError.invalidTree) {
+                try WallpaperPackage.load(at: root, appVersion: "0.1.0")
+            }
+        }
+        try withPackage { root in
+            let json = manifestFixture.replacingOccurrences(of: "cover.png", with: "Cover.png")
+            try Data(json.utf8).write(to: root.appendingPathComponent("manifest.json"))
+            #expect(throws: PackageError.invalidTree) {
+                try WallpaperPackage.load(at: root, appVersion: "0.1.0")
+            }
+        }
+    }
+
+    @Test
+    func managedRemovalRejectsHardLinksAndRedirectedAncestors() throws {
+        let storage = try temporaryStorage()
+        let fm = FileManager.default
+        defer { try? fm.removeItem(at: storage.rootURL) }
+        let outside = storage.rootURL.appendingPathComponent("original.mov")
+        try Data([7]).write(to: outside)
+        let video = fixture(path: "Library/legacy.mov")
+        let file = try storage.assetURL(for: video)
+        try fm.linkItem(at: outside, to: file)
+        #expect(throws: WallpaperStorageError.self) { try storage.removeAsset(for: video) }
+        try fm.removeItem(at: file)
+        try Data([8]).write(to: file)
+        let alias = storage.rootURL.appendingPathComponent("alias")
+        try fm.createSymbolicLink(at: alias, withDestinationURL: storage.rootURL.deletingLastPathComponent())
+        let redirected = WallpaperStorage(rootURL: alias.appendingPathComponent(storage.rootURL.lastPathComponent))
+        #expect(throws: WallpaperStorageError.self) { try redirected.removeAsset(for: video) }
+        #expect(try Data(contentsOf: file) == Data([8]))
+        #expect(try Data(contentsOf: outside) == Data([7]))
     }
 }

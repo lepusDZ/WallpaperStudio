@@ -16,6 +16,10 @@ To start Wallpaper Studio when you sign in, turn on **Settings → Open at login
 
 Wallpaper Studio copies imported videos into `~/Library/Application Support/WallpaperStudio/Library/`. You can move the original afterward. Removing a wallpaper from the app deletes the managed copy and clears its display assignments.
 
+## Package format
+
+The [version 1 directory format](docs/package-v1.md) has a read-only video package validator. Package import and export are unavailable. **Import Video…** still accepts individual movies.
+
 ## Playback
 
 Wallpapers pause when the Mac or its screens sleep, or when your login session becomes inactive. To pause on low power too, turn on **Pause wallpapers in Low Power Mode** in Settings.

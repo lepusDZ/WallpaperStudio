@@ -119,7 +119,8 @@ struct WallpaperStorage: Sendable {
     ) throws -> URL {
         let parts = wallpaper.assetRelativePath.components(separatedBy: "/")
         guard parts.count == 2, parts[0] == "Library", !parts[1].isEmpty,
-              !parts[1].hasPrefix("."), !parts[1].contains("\0")
+              !parts[1].hasPrefix("."), !parts[1].contains("\0"),
+              !parts[1].contains("\\"), !parts[1].contains(":")
         else { throw WallpaperStorageError.invalidManagedPath }
         let url = libraryURL.appendingPathComponent(parts[1])
         // Historical libraries can contain ordinary filenames.
@@ -137,29 +138,12 @@ struct WallpaperStorage: Sendable {
             for: wallpaperID
         )
 
-        guard FileManager.default.fileExists(
-            atPath: url.path
-        ) else {
-            return
-        }
-
-        try FileManager.default.removeItem(
-            at: url
-        )
+        try LocalDirectory.open(thumbnailsURL).unlinkFile(url.lastPathComponent)
     }
 
     func removeAsset(for wallpaper: Wallpaper) throws {
         let url = try assetURL(for: wallpaper)
-
-        guard FileManager.default.fileExists(
-            atPath: url.path
-        ) else {
-            return
-        }
-
-        try FileManager.default.removeItem(
-            at: url
-        )
+        try LocalDirectory.open(libraryURL).unlinkFile(url.lastPathComponent)
     }
 
     private func importVideoSynchronously(
@@ -225,15 +209,8 @@ struct WallpaperStorage: Sendable {
                 ".import-\(UUID().uuidString)"
             )
 
-        defer {
-            if fileManager.fileExists(
-                atPath: temporaryURL.path
-            ) {
-                try? fileManager.removeItem(
-                    at: temporaryURL
-                )
-            }
-        }
+        let directory = try LocalDirectory.open(libraryURL)
+        defer { try? directory.unlinkFile(temporaryURL.lastPathComponent) }
 
         do {
             try fileManager.copyItem(
