@@ -76,8 +76,10 @@ outside managed storage and outside any package. No archives are opened.
 
 The app cannot authenticate local sources. A matching ID with an equal or lower
 revision is rejected. A higher revision requires explicit approval, even when
-the author text matches. The saved UUID, creation date, scaling and display
-assignments survive. The new title and media come from the approved revision.
+the author text matches. The saved UUID, creation date, scaling, favorite status
+and display assignments survive. An update replaces the movie and preview.
+Title, author and tags follow the new revision unless you edited that field
+locally. Exports always use the installed manifest for those fields.
 
 ## Interrupted transfers
 

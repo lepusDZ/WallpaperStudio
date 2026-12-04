@@ -109,12 +109,13 @@ struct WallpaperDisplayAssignment: Codable, Equatable, Hashable, Sendable {
 }
 
 struct WallpaperLibraryState: Codable, Equatable, Sendable {
-
     static let currentSchemaVersion = 2
+    static let quickLimit = 6
 
     var schemaVersion: Int
     var wallpapers: [Wallpaper]
     var assignments: [WallpaperDisplayAssignment]
+    var recentlyApplied: [UUID] = []
 
     init(
         schemaVersion: Int = Self.currentSchemaVersion,
@@ -126,33 +127,44 @@ struct WallpaperLibraryState: Codable, Equatable, Sendable {
         self.assignments = assignments
     }
 
-    init(
-        from decoder: Decoder
-    ) throws {
-        let container =
-            try decoder.container(
-                keyedBy: CodingKeys.self
-            )
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        schemaVersion = try values.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? Self.currentSchemaVersion
+        wallpapers = try values.decodeIfPresent([Wallpaper].self, forKey: .wallpapers) ?? []
+        assignments = try values.decodeIfPresent([WallpaperDisplayAssignment].self, forKey: .assignments) ?? []
+        let history = try values.decodeIfPresent([UUID].self, forKey: .recentlyApplied) ?? []
+        recentlyApplied = Array(history.prefix(Self.quickLimit))
+    }
 
-        schemaVersion =
-            try container.decodeIfPresent(
-                Int.self,
-                forKey: .schemaVersion
-            )
-            ?? Self.currentSchemaVersion
+    func visible(query: String, favoritesOnly: Bool, sortByName: Bool) -> [Wallpaper] {
+        let search = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return wallpapers.filter { item in
+            guard !favoritesOnly || item.isFavorite else { return false }
+            guard !search.isEmpty else { return true }
+            let fields = [item.title, item.originalFilename, item.author ?? "", item.package?.contentID ?? ""]
+            return (fields + item.tags).contains { $0.localizedStandardContains(search) }
+        }.sorted { lhs, rhs in
+            if sortByName {
+                let order = lhs.title.localizedStandardCompare(rhs.title)
+                if order != .orderedSame { return order == .orderedAscending }
+            }
+            return Self.newer(lhs, rhs)
+        }
+    }
 
-        wallpapers =
-            try container.decodeIfPresent(
-                [Wallpaper].self,
-                forKey: .wallpapers
-            )
-            ?? []
+    func quickChoices(excluding missing: Set<UUID>) -> [Wallpaper] {
+        let available = wallpapers.filter { !missing.contains($0.id) }
+        let sorted = available.sorted { lhs, rhs in
+            if lhs.isFavorite != rhs.isFavorite { return lhs.isFavorite }
+            let left = recentlyApplied.firstIndex(of: lhs.id) ?? Int.max
+            let right = recentlyApplied.firstIndex(of: rhs.id) ?? Int.max
+            return left == right ? Self.newer(lhs, rhs) : left < right
+        }
+        return Array(sorted.prefix(Self.quickLimit))
+    }
 
-        assignments =
-            try container.decodeIfPresent(
-                [WallpaperDisplayAssignment].self,
-                forKey: .assignments
-            )
-            ?? []
+    private static func newer(_ lhs: Wallpaper, _ rhs: Wallpaper) -> Bool {
+        if lhs.createdAt != rhs.createdAt { return lhs.createdAt > rhs.createdAt }
+        return lhs.id.uuidString < rhs.id.uuidString
     }
 }

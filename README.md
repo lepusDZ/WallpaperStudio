@@ -1,36 +1,27 @@
 # Wallpaper Studio
 
-Loop a video on your Mac desktop. You can put a different movie on each display and switch between recent wallpapers from the menu bar.
+Play a looping video on your Mac desktop. Set a different wallpaper on each display, or use one across all of them.
 
-## Run it
+Requires an Apple silicon Mac running macOS 26 or later. Open `WallpaperStudio.xcodeproj` in Xcode, select the **WallpaperStudio** scheme and press **⌘R**.
 
-On an Apple silicon Mac running macOS 26 or later, open `WallpaperStudio.xcodeproj` in Xcode. Select the **WallpaperStudio** scheme and press **⌘R**.
+## Set a wallpaper
 
-Click **Import Video…** in the empty library and pick a local video. MP4 and MOV are good places to start. Select its thumbnail, preview the clip in the inspector, then click **Set Wallpaper**. If you have a second monitor plugged in, pick a display or choose **All Displays**.
+Drag a local video or a [`.wallpaperstudio` folder](docs/package-v1.md) into the library. You can also use **Import Video…** or **Import Package…**. Select a wallpaper to preview it, then click **Set Wallpaper**. If you have multiple displays, choose a destination or **All Displays**.
 
-Close the library window when you're done. The wallpaper keeps playing. Use **Open Studio** in the menu bar to get back to your library.
+Closing the window leaves your wallpaper running. Use the menu bar to switch wallpapers or reopen the library. Quick choices show favorites first, then recently applied wallpapers and new additions.
 
-To start Wallpaper Studio when you sign in, turn on **Settings → Open at login**. If macOS asks for approval, click **Open Login Items…** and allow Wallpaper Studio there. At the next login, the library opens and your saved wallpapers are restored for connected displays.
+## Organize your library
 
-## Where your videos go
+- Click the heart in the inspector to add a favorite. Search matches titles, filenames, authors, tags and package IDs.
+- Right-click a wallpaper to rename it, show its managed copy in Finder or export a package. **Duplicate** makes an independent copy of an individual video.
+- Package titles, authors and tags are editable locally. Exports keep the publisher’s original metadata. A newer revision asks before updating and keeps your edits, favorites and display assignments.
+- Import up to 32 items at once. A repeated path is skipped within that batch. Cancel keeps completed imports. The summary lists each result.
 
-Wallpaper Studio copies imported videos into `~/Library/Application Support/WallpaperStudio/Library/`. You can move the original afterward. Removing a wallpaper from the app deletes the managed copy and clears its display assignments.
-
-## Share a video wallpaper
-
-Choose **Import Package…** and select a [version 1 .wallpaperstudio folder](docs/package-v1.md). To share a wallpaper, right-click its tile or open its **…** menu, choose **Export Package…**, then select a destination folder. Finder reveals the new package. Choose another folder if that name already exists.
-
-Individual movies still use the original Library folder. Export makes a new package with a JPEG preview and leaves the library entry unchanged. The movie must meet the package format limits. Wallpaper Studio does not transcode it.
-
-Imported packages live under `Packages/` beside `Library/`. A higher revision of an installed ID asks before updating and keeps display assignments and scaling. Confirm only if you trust the source. Equal and older revisions are rejected. Use **Cancel Transfer** in the toolbar to stop a transfer before it commits.
-
-If startup reports unlinked copies, use **Show Packages** to review them. Keep the saved library intact and move any copies you want to recover to a separate folder before reimporting. See [recovery notes](docs/package-v1.md#interrupted-transfers).
+The app stores its copies in `~/Library/Application Support/WallpaperStudio/`. Removing a wallpaper clears its assignments and removes its managed copy. Your source files stay where you put them. See [package recovery](docs/package-v1.md#interrupted-transfers) if a transfer was interrupted.
 
 ## Playback
 
-Wallpapers pause when the Mac or its screens sleep, or when your login session becomes inactive. To pause on low power too, turn on **Pause wallpapers in Low Power Mode** in Settings.
-
-Fullscreen detection is experimental. The [fullscreen experiment](docs/fullscreen-experiment.md) explains how to try it in a Debug build and compare the results across displays.
+Wallpaper Studio suspends playback when your Mac or displays sleep or your session becomes inactive. **Settings** also has options for Low Power Mode and opening at login. Fullscreen detection is [experimental](docs/fullscreen-experiment.md).
 
 ## Tests
 
@@ -39,6 +30,4 @@ xcodebuild -project WallpaperStudio.xcodeproj -scheme WallpaperStudio \
   -destination 'platform=macOS,arch=arm64' test
 ```
 
-For checks that need a real desktop, see [local video checks](docs/local-video-checks.md).
-
-[MIT license](LICENSE)
+[Manual playback checks](docs/local-video-checks.md) · [MIT license](LICENSE)

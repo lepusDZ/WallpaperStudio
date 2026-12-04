@@ -30,12 +30,13 @@ struct MenuBarControlView: View {
                 currentWallpaper
                 Divider()
                 Text("Quick Wallpapers").font(.subheadline.weight(.semibold))
-                if library.wallpapers.isEmpty {
-                    Text("Your library is empty.").foregroundStyle(.secondary)
+                let choices = library.state.quickChoices(excluding: library.missingAssetIDs)
+                if choices.isEmpty {
+                    Text(library.wallpapers.isEmpty ? "Your library is empty." : "No available wallpapers.").foregroundStyle(.secondary)
                 } else {
                     ScrollView(.horizontal) {
                         HStack(alignment: .top, spacing: 10) {
-                            ForEach(library.wallpapers.sorted { $0.updatedAt > $1.updatedAt }.prefix(6)) { wallpaper in
+                            ForEach(choices) { wallpaper in
                                 quickButton(wallpaper)
                             }
                         }
@@ -70,6 +71,7 @@ struct MenuBarControlView: View {
     private var currentWallpaper: some View {
         let ids = target?.destinations(in: connected) ?? []
         let assigned = ids.compactMap { engine.wallpaperAssignments[$0] }
+            .compactMap { library.wallpaper(withID: $0.id) }
         let common = assigned.count == ids.count && Set(assigned.map(\.id)).count == 1 ? assigned.first : nil
         return HStack(spacing: 10) {
             if let common {

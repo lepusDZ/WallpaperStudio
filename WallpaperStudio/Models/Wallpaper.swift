@@ -3,30 +3,29 @@ import Foundation
 enum WallpaperType: String, Codable, Hashable, Sendable {
     case video
 
-    var displayName: String {
-        rawValue.capitalized
-    }
+    var displayName: String { rawValue.capitalized }
 }
 
 struct Wallpaper: Identifiable, Codable, Hashable, Sendable {
+    enum LocalEdit: String, Codable, Sendable { case title, author, tags }
 
     let id: UUID
     var title: String
+    var author: String?
+    var tags: [String] = []
+    var isFavorite = false
+    private(set) var localEdits: Set<LocalEdit> = []
 
     let assetRelativePath: String
     let package: PackageReceipt?
     let originalFilename: String
     let originalFileExtension: String
     let type: WallpaperType
-
     var scalingMode: WallpaperScalingMode
-
     let createdAt: Date
     var updatedAt: Date
 
-    var displayName: String {
-        title
-    }
+    var displayName: String { title }
 
     init(
         id: UUID,
@@ -42,8 +41,8 @@ struct Wallpaper: Identifiable, Codable, Hashable, Sendable {
     ) {
         self.id = id
         self.title = title
-        self.package = package
         self.assetRelativePath = assetRelativePath
+        self.package = package
         self.originalFilename = originalFilename
         self.originalFileExtension = originalFileExtension
         self.type = type
@@ -52,79 +51,68 @@ struct Wallpaper: Identifiable, Codable, Hashable, Sendable {
         self.updatedAt = updatedAt
     }
 
-    init(
-        from decoder: Decoder
-    ) throws {
-        let container =
-            try decoder.container(
-                keyedBy: CodingKeys.self
-            )
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(UUID.self, forKey: .id)
+        title = try values.decode(String.self, forKey: .title)
+        author = try values.decodeIfPresent(String.self, forKey: .author)
+        tags = try values.decodeIfPresent([String].self, forKey: .tags) ?? []
+        isFavorite = try values.decodeIfPresent(Bool.self, forKey: .isFavorite) ?? false
+        localEdits = try values.decodeIfPresent(Set<LocalEdit>.self, forKey: .localEdits) ?? []
+        package = try values.decodeIfPresent(PackageReceipt.self, forKey: .package)
+        assetRelativePath = try values.decode(String.self, forKey: .assetRelativePath)
+        originalFilename = try values.decodeIfPresent(String.self, forKey: .originalFilename)
+            ?? (assetRelativePath as NSString).lastPathComponent
+        originalFileExtension = try values.decodeIfPresent(String.self, forKey: .originalFileExtension)
+            ?? (originalFilename as NSString).pathExtension
+        type = try values.decodeIfPresent(WallpaperType.self, forKey: .type) ?? .video
+        scalingMode = try values.decodeIfPresent(WallpaperScalingMode.self, forKey: .scalingMode) ?? .fill
+        createdAt = try values.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date(timeIntervalSince1970: 0)
+        updatedAt = try values.decodeIfPresent(Date.self, forKey: .updatedAt) ?? createdAt
+    }
 
-        id = try container.decode(
-            UUID.self,
-            forKey: .id
-        )
+    func hasSameMedia(as other: Wallpaper) -> Bool {
+        id == other.id && type == other.type && assetRelativePath == other.assetRelativePath
+    }
 
-        title = try container.decode(
-            String.self,
-            forKey: .title
-        )
+    mutating func applyPackageMetadata(_ manifest: WallpaperPackage, replacing old: Wallpaper?) {
+        isFavorite = old?.isFavorite ?? false
+        localEdits = old?.localEdits ?? []
+        if let old, localEdits.contains(.title) { title = old.title }
+        author = localEdits.contains(.author) ? old?.author : manifest.author
+        tags = localEdits.contains(.tags) ? old?.tags ?? [] : manifest.tags ?? []
+    }
 
-        package = try container.decodeIfPresent(PackageReceipt.self, forKey: .package)
-        assetRelativePath =
-            try container.decode(
-                String.self,
-                forKey: .assetRelativePath
-            )
+    mutating func edit(title: String, author: String?, tags: [String]) throws {
+        let title = try Self.cleaned(title, limit: 160)
+        if self.title != title {
+            self.title = title
+            if package != nil { localEdits.insert(.title) }
+        }
+        guard package != nil, let author else { return }
+        let credit = try Self.cleaned(author, limit: 160)
+        var unique: [String] = []
+        for tag in tags {
+            let value = try Self.cleaned(tag, limit: 40)
+            if !unique.contains(where: { $0.caseInsensitiveCompare(value) == .orderedSame }) {
+                unique.append(value)
+            }
+        }
+        guard unique.count <= 16 else { throw WallpaperLibraryError.tooManyTags }
+        if self.author != credit {
+            self.author = credit
+            localEdits.insert(.author)
+        }
+        if self.tags != unique {
+            self.tags = unique
+            localEdits.insert(.tags)
+        }
+    }
 
-        originalFilename =
-            try container.decodeIfPresent(
-                String.self,
-                forKey: .originalFilename
-            )
-            ?? URL(
-                fileURLWithPath:
-                    assetRelativePath
-            ).lastPathComponent
-
-        originalFileExtension =
-            try container.decodeIfPresent(
-                String.self,
-                forKey: .originalFileExtension
-            )
-            ?? URL(
-                fileURLWithPath:
-                    originalFilename
-            ).pathExtension
-
-        type =
-            try container.decodeIfPresent(
-                WallpaperType.self,
-                forKey: .type
-            )
-            ?? .video
-
-        scalingMode =
-            try container.decodeIfPresent(
-                WallpaperScalingMode.self,
-                forKey: .scalingMode
-            )
-            ?? .fill
-
-        let decodedCreatedAt =
-            try container.decodeIfPresent(
-                Date.self,
-                forKey: .createdAt
-            )
-            ?? Date(timeIntervalSince1970: 0)
-
-        createdAt = decodedCreatedAt
-
-        updatedAt =
-            try container.decodeIfPresent(
-                Date.self,
-                forKey: .updatedAt
-            )
-            ?? decodedCreatedAt
+    private static func cleaned(_ value: String, limit: Int) throws -> String {
+        let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, text.utf8.count <= limit, text.rangeOfCharacter(from: .controlCharacters) == nil
+        else { throw WallpaperLibraryError.invalidText(limit) }
+        return text
     }
 }

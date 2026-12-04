@@ -1891,3 +1891,256 @@ extension WallpaperStudioTests {
         }
     }
 }
+
+// MARK: - Library browsing and local edits
+
+extension WallpaperStudioTests {
+    @Test
+    func legacyLibraryDefaultsAndMetadataSurviveReload() throws {
+        let storage = try temporaryStorage()
+        defer { try? FileManager.default.removeItem(at: storage.rootURL) }
+        let id = UUID()
+        let json = """
+        {"wallpapers":[{"id":"\(id)","title":"Old","assetRelativePath":"Library/old.mov"}],
+         "assignments":[{"displayID":"screen","wallpaperID":"\(id)"}]}
+        """
+        try Data(json.utf8).write(to: storage.metadataURL)
+        let library = WallpaperLibrary(persistence: .init(metadataURL: storage.metadataURL))
+        library.load()
+        let original = try #require(library.wallpaper(withID: id))
+        #expect(!original.isFavorite && original.tags.isEmpty && original.author == nil)
+        #expect(library.state.recentlyApplied.isEmpty)
+        let assignments = library.assignments
+        try library.toggleFavorite(id)
+        try library.edit(id, title: "  River  ")
+        try library.recordApplication(id)
+        library.load()
+        let edited = try #require(library.wallpaper(withID: id))
+        #expect(edited.isFavorite && edited.title == "River")
+        #expect(edited.hasSameMedia(as: original) && edited.createdAt == original.createdAt)
+        #expect(library.assignments == assignments && library.state.recentlyApplied == [id])
+        #expect(library.thumbnailRevision == 0)
+        let before = library.state
+        for invalid in ["   ", "bad\nname", String(repeating: "x", count: 161)] {
+            #expect(throws: WallpaperLibraryError.self) { try library.edit(id, title: invalid) }
+        }
+        #expect(library.state == before)
+        library.load()
+        #expect(library.state == before)
+    }
+
+    @Test
+    func favoriteAndRenameRollBackWhenMetadataIsUnwritable() throws {
+        let storage = try temporaryStorage()
+        defer { try? FileManager.default.removeItem(at: storage.rootURL) }
+        let library = WallpaperLibrary(persistence: .init(metadataURL: storage.metadataURL))
+        let item = fixture(path: "Library/river.mp4")
+        try library.add(item)
+        let before = library.state
+        let original = storage.rootURL.appendingPathComponent("backup.json")
+        try FileManager.default.moveItem(at: storage.metadataURL, to: original)
+        try FileManager.default.createSymbolicLink(at: storage.metadataURL, withDestinationURL: original)
+        #expect(throws: WallpaperStorageError.self) { try library.toggleFavorite(item.id) }
+        #expect(throws: WallpaperStorageError.self) { try library.edit(item.id, title: "Changed") }
+        #expect(library.state == before)
+        #expect(WallpaperLibraryPersistence(metadataURL: original).load() == before)
+    }
+
+    @Test
+    func librarySortIsStableWhenTitlesAndDatesCollide() throws {
+        let firstID = try #require(UUID(uuidString: "00000000-0000-0000-0000-000000000001"))
+        let secondID = try #require(UUID(uuidString: "00000000-0000-0000-0000-000000000002"))
+        var first = fixture(id: firstID, path: "Library/one.mp4")
+        var second = fixture(id: secondID, path: "Library/two.mp4")
+        first.title = "Lake 2"
+        first.isFavorite = true
+        second.title = first.title
+        let date = Date(timeIntervalSince1970: 200)
+        let newer = Wallpaper(id: UUID(), title: "Lake 10", assetRelativePath: "Library/new.mov",
+                              originalFilename: "sunset.mov", originalFileExtension: "mov",
+                              createdAt: date, updatedAt: date)
+        let state = WallpaperLibraryState(wallpapers: [second, newer, first])
+        #expect(state.visible(query: "", favoritesOnly: false, sortByName: true) == [first, second, newer])
+        #expect(state.visible(query: "", favoritesOnly: false, sortByName: false) == [newer, first, second])
+        #expect(state.visible(query: " lake ", favoritesOnly: true, sortByName: true) == [first])
+        #expect(state.visible(query: "SUNSET", favoritesOnly: false, sortByName: true) == [newer])
+        #expect(state.visible(query: "sunset", favoritesOnly: true, sortByName: false).isEmpty)
+    }
+
+    @Test
+    func quickChoicesIgnoreEditsAndDropMissingOrRemovedItems() throws {
+        let storage = try temporaryStorage()
+        defer { try? FileManager.default.removeItem(at: storage.rootURL) }
+        let library = WallpaperLibrary(persistence: .init(metadataURL: storage.metadataURL))
+        let items = (0..<8).map { fixture(path: "Library/\($0).mov") }
+        for item in items {
+            try library.add(item)
+            try library.recordApplication(item.id)
+        }
+        try library.recordApplication(items[5].id)
+        try library.toggleFavorite(items[0].id)
+        try library.edit(items[1].id, title: "Just edited")
+        library.load()
+        let choices = library.state.quickChoices(excluding: [items[7].id])
+        #expect(choices.count == 6)
+        #expect(choices.prefix(3).map(\.id) == [items[0].id, items[5].id, items[6].id])
+        #expect(!choices.contains { $0.id == items[1].id || $0.id == items[7].id })
+        #expect(library.state.recentlyApplied.count == 6)
+        try library.remove(wallpaperID: items[5].id)
+        library.load()
+        #expect(!library.state.recentlyApplied.contains(items[5].id))
+    }
+
+    @Test
+    func metadataRefreshDoesNotRetryFailedPlaybackOrChangeAnotherDisplay() throws {
+        let engine = try isolatedEngine()
+        defer { engine.shutdown() }
+        let a = makeDisplay(id: "a", name: "Main", x: 0)
+        let b = makeDisplay(id: "b", name: "Second", x: 100)
+        engine.handleTopologyChange(.compare(previous: [], current: [a, b]))
+        var first = fixture(path: "Library/a.mov")
+        let second = fixture(path: "Library/b.mov")
+        engine.assignWallpaper(first, to: a.id)
+        engine.assignWallpaper(second, to: b.id)
+        engine.assetsDidDisappear([first.id])
+        let errors = engine.playbackErrors
+        first.title = "New title"
+        first.isFavorite = true
+        engine.updateWallpaper(first)
+        #expect(engine.wallpaperAssignments[a.id] == first)
+        #expect(engine.wallpaperAssignments[b.id] == second)
+        #expect(!errors.isEmpty && engine.playbackErrors == errors)
+        #expect(!engine.hasSession(for: a.id, wallpaperID: first.id))
+    }
+
+    @Test
+    func localPackageEditsAreSearchableAndStayOutOfExports() async throws {
+        try await withTransfer { transfer, library, source, output in
+            let item = try await library.importPackage(from: source, using: transfer, approveUpdate: { _, _ in false })
+            #expect(item.author == "Example" && item.tags == ["nature"])
+            try library.toggleFavorite(item.id)
+            try library.edit(item.id, title: "My Lake", author: "Avery", tags: [" Blue ", "blue", "Calm"])
+            library.load()
+            for query in ["avery", "CALM", "blue", "org.example.lake", "my lake", "loop.mp4"] {
+                let results = library.state.visible(query: query, favoritesOnly: true, sortByName: false)
+                #expect(results.map(\.id) == [item.id])
+            }
+            let current = try #require(library.wallpaper(withID: item.id))
+            #expect(current.tags == ["Blue", "Calm"])
+            let exported = try await transfer.export(current, to: output)
+            let manifest = try WallpaperPackage.load(at: exported, appVersion: transfer.appVersion)
+            #expect(manifest.author == "Example" && manifest.title == "Lake" && manifest.tags == ["nature"])
+            let newer = manifestFixture.replacingOccurrences(of: "\"revision\": 1", with: "\"revision\": 2")
+            try Data(newer.utf8).write(to: source.appendingPathComponent("manifest.json"))
+            let updated = try await library.importPackage(from: source, using: transfer, approveUpdate: { _, _ in true })
+            #expect(updated.id == item.id && updated.isFavorite && updated.title == "My Lake")
+            #expect(updated.author == current.author && updated.tags == current.tags)
+            #expect(!updated.hasSameMedia(as: current))
+            #expect(transfer.storage.thumbnailURL(for: updated) != transfer.storage.thumbnailURL(for: current))
+        }
+    }
+
+    @Test
+    func oldPackageReceiptsRecoverCreditsWithoutRewritingTheIndex() async throws {
+        try await withTransfer { transfer, library, source, _ in
+            let item = try await library.importPackage(from: source, using: transfer, approveUpdate: { _, _ in false })
+            let url = transfer.storage.metadataURL
+            let initial = try Data(contentsOf: url)
+            var json = try #require(JSONSerialization.jsonObject(with: initial) as? [String: Any])
+            var entries = try #require(json["wallpapers"] as? [[String: Any]])
+            for key in ["author", "tags", "isFavorite", "localEdits"] { entries[0].removeValue(forKey: key) }
+            json["wallpapers"] = entries
+            let old = try JSONSerialization.data(withJSONObject: json)
+            try old.write(to: url)
+            library.load()
+            #expect(library.wallpaper(withID: item.id)?.author == nil)
+            await library.loadMissingCredits(using: transfer)
+            #expect(library.wallpaper(withID: item.id)?.author == "Example")
+            #expect(library.wallpaper(withID: item.id)?.tags == ["nature"])
+            #expect(try Data(contentsOf: url) == old)
+        }
+    }
+
+    @Test
+    func duplicateMoviesOwnTheirFilesAndNeverInheritAssignments() async throws {
+        try await withTransfer { transfer, library, _, output in
+            let storage = transfer.storage
+            let source = output.appendingPathComponent("Lake.mp4")
+            try FileManager.default.copyItem(at: videoFixture(), to: source)
+            let original = try await library.importMovie(from: source, in: storage)
+            let path = try storage.assetURL(for: original)
+            try library.assign(wallpaperID: original.id, to: makeDisplay(id: "a", name: "Desk", x: 0))
+            try library.toggleFavorite(original.id)
+            let copy = try await library.importMovie(from: path, in: storage, duplicating: original)
+            let next = try await library.importMovie(from: path, in: storage, duplicating: original)
+            #expect(copy.title == "Lake Copy" && next.title == "Lake Copy 2")
+            #expect(copy.id != original.id && !copy.isFavorite && copy.assetRelativePath != original.assetRelativePath)
+            #expect(library.assignments.map(\.wallpaperID) == [original.id])
+            let bytes = try Data(contentsOf: source)
+            try library.removeFiles(for: library.remove(wallpaperID: copy.id), in: storage)
+            #expect(try Data(contentsOf: path) == bytes)
+            try library.removeFiles(for: library.remove(wallpaperID: original.id), in: storage)
+            #expect(try Data(contentsOf: storage.assetURL(for: next)) == bytes)
+            #expect(try Data(contentsOf: source) == bytes)
+            #expect(library.assignments.isEmpty)
+        }
+    }
+
+    @Test
+    func batchSkipsLinksAndRepeatedURLsAndContinuesAfterErrors() async throws {
+        try await withTransfer { transfer, library, package, folder in
+            let movie = folder.appendingPathComponent("clip.mp4")
+            let invalid = folder.appendingPathComponent("broken.mp4")
+            let link = folder.appendingPathComponent("link.mp4")
+            try FileManager.default.copyItem(at: videoFixture(), to: movie)
+            try FileManager.default.createSymbolicLink(at: link, withDestinationURL: movie)
+            try Data([1]).write(to: invalid)
+            let remote = try #require(URL(string: "https://example.invalid/movie.mp4"))
+            let report = try await WallpaperImport.run([remote, link, invalid, movie, movie, folder, package], progress: { _ in }) {
+                url, kind in
+                switch kind {
+                case .movie: _ = try await library.importMovie(from: url, in: transfer.storage)
+                case .package:
+                    _ = try await library.importPackage(from: url, using: transfer, approveUpdate: { _, _ in false })
+                }
+            }
+            #expect(report.completed == 2 && report.rows.count == 7)
+            #expect(report.rows[4].outcome == .skipped("Already selected"))
+            #expect(library.wallpapers.count == 2 && library.assignments.isEmpty)
+            let files = try FileManager.default.contentsOfDirectory(atPath: transfer.storage.libraryURL.path)
+            #expect(files.count == 1)
+        }
+    }
+
+    @Test
+    func importLimitAndCancellationLeaveUnstartedItemsAlone() async throws {
+        let movie = try videoFixture()
+        do {
+            _ = try await WallpaperImport.run(Array(repeating: movie, count: WallpaperImport.limit + 1),
+                                             progress: { _ in }) { _, _ in Issue.record("Started oversized import") }
+            Issue.record("Accepted an oversized batch")
+        } catch WallpaperImportError.tooMany {}
+        let job = Task { @MainActor in
+            try await WallpaperImport.run([movie, movie], progress: { _ in }) { _, _ in
+                Issue.record("Started a cancelled import")
+            }
+        }
+        job.cancel()
+        let report = try await job.value
+        #expect(report.rows.map(\.outcome) == [.cancelled, .cancelled])
+    }
+
+    @Test
+    func cacheRevisionReadsReplacementAtTheSameURL() async throws {
+        try await withTransfer { transfer, _, package, _ in
+            let cache = ThumbnailCache()
+            let url = try transfer.storage.writableThumbnailURL(for: UUID())
+            try await VideoThumbnailGenerator().generate(from: videoFixture(), to: url)
+            let before = await cache.image(at: url, revision: 0)
+            try Data(contentsOf: package.appendingPathComponent("cover.png")).write(to: url, options: .atomic)
+            let after = await cache.image(at: url, revision: 1)
+            #expect(before != nil && after != nil)
+            #expect(before?.width != after?.width)
+        }
+    }
+}

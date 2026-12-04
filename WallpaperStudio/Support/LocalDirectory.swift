@@ -185,20 +185,25 @@ extension LocalDirectory {
             throw PackageTransferError.changed
         }
         let output = try target.createFile(name)
-        var remaining = opened.st_size
-        while remaining > 0 {
-            try Task.checkCancellation()
-            guard let bytes = try input.read(upToCount: min(Int(remaining), 1024 * 1024)),
-                  !bytes.isEmpty else { throw PackageTransferError.changed }
-            try output.write(contentsOf: bytes)
-            remaining -= Int64(bytes.count)
-        }
-        try output.close()
-        var after = stat()
-        guard fstat(source, &after) == 0, after.st_size == opened.st_size,
-              after.st_mtimespec.tv_sec == opened.st_mtimespec.tv_sec,
-              after.st_mtimespec.tv_nsec == opened.st_mtimespec.tv_nsec else {
-            throw PackageTransferError.changed
+        do {
+            var remaining = opened.st_size
+            while remaining > 0 {
+                try Task.checkCancellation()
+                guard let bytes = try input.read(upToCount: min(Int(remaining), 1024 * 1024)),
+                      !bytes.isEmpty else { throw PackageTransferError.changed }
+                try output.write(contentsOf: bytes)
+                remaining -= Int64(bytes.count)
+            }
+            try output.close()
+            var after = stat()
+            guard fstat(source, &after) == 0, after.st_size == opened.st_size,
+                  after.st_mtimespec.tv_sec == opened.st_mtimespec.tv_sec,
+                  after.st_mtimespec.tv_nsec == opened.st_mtimespec.tv_nsec else {
+                throw PackageTransferError.changed
+            }
+        } catch {
+            try target.unlinkFile(name)
+            throw error
         }
     }
 }

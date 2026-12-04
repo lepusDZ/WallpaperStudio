@@ -91,21 +91,15 @@ final class WallpaperEngine: ObservableObject {
         to displayID: DisplayID,
         retryFailure: Bool = true
     ) -> Bool {
-        guard displays.contains(
-            where: {
-                $0.id == displayID
+        guard displays.contains(where: { $0.id == displayID }) else { return false }
+
+        if let current = wallpaperAssignments[displayID], current.hasSameMedia(as: wallpaper) {
+            if current != wallpaper {
+                wallpaperAssignments[displayID] = wallpaper
+                if current.scalingMode != wallpaper.scalingMode {
+                    displaySessions[displayID]?.setScalingMode(wallpaper.scalingMode)
+                }
             }
-        ) else {
-            Logger.engine.error(
-                "Cannot assign wallpaper because display \(displayID.rawValue, privacy: .public) is not connected"
-            )
-            return false
-        }
-
-
-        if wallpaperAssignments[
-            displayID
-        ] == wallpaper {
             if retryFailure, playbackErrors[displayID] != nil {
                 playbackErrors[displayID] = nil
                 if state != .stopped { replaceSession(for: displayID) }
@@ -132,29 +126,13 @@ final class WallpaperEngine: ObservableObject {
         return true
     }
 
-    func updateWallpaper(
-        _ wallpaper: Wallpaper
-    ) {
-        let displayIDs =
-            wallpaperAssignments
-                .compactMap {
-                    displayID, assignedWallpaper in
+    func hasSession(for display: DisplayID, wallpaperID: UUID) -> Bool {
+        wallpaperAssignments[display]?.id == wallpaperID && displaySessions[display] != nil && playbackErrors[display] == nil
+    }
 
-                    assignedWallpaper.id == wallpaper.id
-                    ? displayID
-                    : nil
-                }
-
-        for displayID in displayIDs {
-            wallpaperAssignments[
-                displayID
-            ] = wallpaper
-
-            displaySessions[
-                displayID
-            ]?.setScalingMode(
-                wallpaper.scalingMode
-            )
+    func updateWallpaper(_ wallpaper: Wallpaper) {
+        for (display, item) in wallpaperAssignments where item.id == wallpaper.id {
+            assignWallpaper(wallpaper, to: display, retryFailure: false)
         }
     }
 

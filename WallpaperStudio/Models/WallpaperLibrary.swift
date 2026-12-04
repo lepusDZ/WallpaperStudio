@@ -3,16 +3,29 @@ import Foundation
 
 @MainActor
 final class WallpaperLibrary: ObservableObject {
-
-    @Published
-    private(set) var state:
-        WallpaperLibraryState
-
-    private let persistence:
-        WallpaperLibraryPersistence
-
-    @Published var packageTask: Task<Void, Never>?
+    @Published private(set) var state = WallpaperLibraryState()
     @Published private(set) var missingAssetIDs: Set<UUID> = []
+    @Published private(set) var thumbnailRevision = 0
+    @Published var transferTask: Task<Void, Never>?
+    @Published var importReport: ImportReport?
+    @Published var importProgress: String?
+
+    private let persistence: WallpaperLibraryPersistence
+
+    var wallpapers: [Wallpaper] { state.wallpapers }
+    var assignments: [WallpaperDisplayAssignment] { state.assignments }
+
+    init(persistence: WallpaperLibraryPersistence) {
+        self.persistence = persistence
+    }
+
+    func load() { state = persistence.load() }
+
+    func wallpaper(withID id: UUID) -> Wallpaper? {
+        wallpapers.first { $0.id == id }
+    }
+
+    func thumbnailsDidRegenerate() { thumbnailRevision += 1 }
 
     func refreshMissingAssets(in storage: WallpaperStorage) {
         let missing = Set(wallpapers.compactMap { wallpaper -> UUID? in
@@ -22,253 +35,147 @@ final class WallpaperLibrary: ObservableObject {
         if missing != missingAssetIDs { missingAssetIDs = missing }
     }
 
-    var wallpapers: [Wallpaper] {
-        state.wallpapers
+    func add(_ wallpaper: Wallpaper) throws {
+        guard self.wallpaper(withID: wallpaper.id) == nil else { throw WallpaperLibraryError.duplicateWallpaperID }
+        var next = state
+        next.wallpapers.append(wallpaper)
+        next.wallpapers.sort { $0.createdAt < $1.createdAt }
+        try commit(next)
     }
 
-    var assignments: [WallpaperDisplayAssignment] {
-        state.assignments
-    }
-
-    init(
-        persistence: WallpaperLibraryPersistence
-    ) {
-        self.persistence = persistence
-        state = WallpaperLibraryState()
-    }
-
-    @Published private(set) var thumbnailRevision = 0
-
-    func thumbnailsDidRegenerate() { thumbnailRevision += 1 }
-
-    func load() {
-        state = persistence.load()
-    }
-
-    func wallpaper(
-        withID id: UUID
-    ) -> Wallpaper? {
-        state.wallpapers.first {
-            $0.id == id
-        }
-    }
-
-    func add(
-        _ wallpaper: Wallpaper
-    ) throws {
-        var nextState = state
-
-        guard !nextState.wallpapers.contains(
-            where: {
-                $0.id == wallpaper.id
-            }
-        ) else {
-            throw WallpaperLibraryError.duplicateWallpaperID
-        }
-
-        nextState.wallpapers.append(
-            wallpaper
-        )
-
-        nextState.wallpapers.sort {
-            $0.createdAt < $1.createdAt
-        }
-
-        try commit(nextState)
-    }
-
-    /// Called only for a newly copied import. The caller owns its files until metadata commits.
+    /// A new raw import owns its files until the index write succeeds.
     func finishImport(_ wallpaper: Wallpaper, in storage: WallpaperStorage) throws {
+        guard self.wallpaper(withID: wallpaper.id) == nil else { throw WallpaperLibraryError.duplicateWallpaperID }
         do {
             try Task.checkCancellation()
             try add(wallpaper)
         } catch {
             let failure = error
-            do {
-                try storage.removeAsset(for: wallpaper)
-                try storage.removeThumbnail(for: wallpaper.id)
-            } catch { throw PackageTransferError.cleanup }
+            do { try removeFiles(for: wallpaper, in: storage) }
+            catch { throw PackageTransferError.cleanup }
             throw failure
         }
     }
 
     @discardableResult
-    func remove(
-        wallpaperID: UUID
-    ) throws -> Wallpaper {
-        var nextState = state
-
-        guard let index =
-            nextState.wallpapers.firstIndex(
-                where: {
-                    $0.id == wallpaperID
-                }
-            )
-        else {
+    func remove(wallpaperID: UUID) throws -> Wallpaper {
+        var next = state
+        guard let index = next.wallpapers.firstIndex(where: { $0.id == wallpaperID }) else {
             throw WallpaperLibraryError.wallpaperNotFound
         }
-
-        let wallpaper =
-            nextState.wallpapers.remove(
-                at: index
-            )
-
-        nextState.assignments.removeAll {
-            $0.wallpaperID == wallpaperID
-        }
-
-        try commit(nextState)
+        let removed = next.wallpapers.remove(at: index)
+        next.assignments.removeAll { $0.wallpaperID == wallpaperID }
+        next.recentlyApplied.removeAll { $0 == wallpaperID }
+        try commit(next)
         missingAssetIDs.remove(wallpaperID)
-
-        return wallpaper
+        return removed
     }
 
     func removeFiles(for removed: Wallpaper, in storage: WallpaperStorage) throws {
-        // Legacy entries may share a filename. Delete only after the last reference commits.
         guard wallpaper(withID: removed.id) == nil else { return }
         if removed.package == nil { try storage.removeThumbnail(for: removed.id) }
-        if !wallpapers.contains(where: {
+        // A legacy filename can belong to several library entries.
+        guard !wallpapers.contains(where: {
             $0.assetRelativePath.caseInsensitiveCompare(removed.assetRelativePath) == .orderedSame
-        }) {
-            try storage.removeAsset(for: removed)
-        }
+        }) else { return }
+        try storage.removeAsset(for: removed)
     }
 
-    func assign(
-        wallpaperID: UUID,
-        to display: DisplayDescriptor
-    ) throws {
-        guard wallpaper(
-            withID: wallpaperID
-        ) != nil else {
+    func assign(wallpaperID: UUID, to display: DisplayDescriptor) throws {
+        guard wallpaper(withID: wallpaperID) != nil else { throw WallpaperLibraryError.wallpaperNotFound }
+        var next = state
+        next.assignments.removeAll { $0.displayIdentity.persistentID == display.id.rawValue }
+        next.assignments.append(.init(displayIdentity: DisplayIdentity(display: display), wallpaperID: wallpaperID))
+        try commit(next)
+    }
+
+    func recordApplication(_ id: UUID) throws {
+        guard wallpaper(withID: id) != nil, state.recentlyApplied.first != id else { return }
+        var next = state
+        next.recentlyApplied.removeAll { $0 == id }
+        next.recentlyApplied.insert(id, at: 0)
+        next.recentlyApplied = Array(next.recentlyApplied.prefix(WallpaperLibraryState.quickLimit))
+        try commit(next)
+    }
+
+    func clearAssignment(for display: DisplayDescriptor) throws {
+        var next = state
+        next.assignments.removeAll { $0.displayIdentity.persistentID == display.id.rawValue }
+        try commit(next)
+    }
+
+    func refreshDisplayIdentity(for assignment: WallpaperDisplayAssignment, using display: DisplayDescriptor) throws {
+        guard let index = assignments.firstIndex(of: assignment) else { return }
+        var next = state
+        next.assignments[index].displayIdentity = DisplayIdentity(display: display)
+        try commit(next)
+    }
+
+    @discardableResult
+    func toggleFavorite(_ id: UUID) throws -> Wallpaper {
+        try update(id) { $0.isFavorite.toggle() }
+    }
+
+    @discardableResult
+    func edit(_ id: UUID, title: String, author: String? = nil, tags: [String] = []) throws -> Wallpaper {
+        try update(id) { try $0.edit(title: title, author: author, tags: tags) }
+    }
+
+    func updateScalingMode(_ mode: WallpaperScalingMode, for id: UUID) throws -> Wallpaper {
+        try update(id) { $0.scalingMode = mode }
+    }
+
+    private func update(_ id: UUID, change: (inout Wallpaper) throws -> Void) throws -> Wallpaper {
+        guard let index = wallpapers.firstIndex(where: { $0.id == id }) else {
             throw WallpaperLibraryError.wallpaperNotFound
         }
-
-        var nextState = state
-
-        nextState.assignments.removeAll {
-            $0.displayIdentity.persistentID == display.id.rawValue
-        }
-
-        nextState.assignments.append(
-            WallpaperDisplayAssignment(
-                displayIdentity:
-                    DisplayIdentity(
-                        display: display
-                    ),
-                wallpaperID: wallpaperID
-            )
-        )
-
-        try commit(nextState)
+        var next = state
+        try change(&next.wallpapers[index])
+        guard next.wallpapers[index] != wallpapers[index] else { return wallpapers[index] }
+        next.wallpapers[index].updatedAt = Date()
+        try commit(next)
+        return next.wallpapers[index]
     }
 
-    func clearAssignment(
-        for display: DisplayDescriptor
-    ) throws {
-        var nextState = state
-
-        let previousCount =
-            nextState.assignments.count
-
-        nextState.assignments.removeAll {
-            $0.displayIdentity.persistentID == display.id.rawValue
-        }
-
-        guard nextState.assignments.count
-            != previousCount else {
-            return
-        }
-
-        try commit(nextState)
+    private func commit(_ next: WallpaperLibraryState) throws {
+        guard next != state else { return }
+        try persistence.save(next)
+        state = next
     }
 
-    func refreshDisplayIdentity(
-        for assignment: WallpaperDisplayAssignment,
-        using display: DisplayDescriptor
-    ) throws {
-        let currentIdentity =
-            DisplayIdentity(
-                display: display
-            )
-
-        guard assignment.displayIdentity
-            != currentIdentity else {
-            return
+    // Older entries lack credits. Backfill them without forcing a write on launch.
+    func loadMissingCredits(using transfer: VideoPackageTransfer) async {
+        var credits: [UUID: WallpaperPackage] = [:]
+        for item in wallpapers where item.package != nil && item.author == nil {
+            guard !Task.isCancelled else { return }
+            if let receipt = item.package, let manifest = try? await transfer.metadata(for: item) {
+                credits[receipt.installation] = manifest
+            }
         }
-
-        var nextState = state
-
-        guard let index =
-            nextState.assignments.firstIndex(
-                of: assignment
-            )
-        else {
-            return
+        guard !credits.isEmpty, !Task.isCancelled else { return }
+        var next = state
+        for index in next.wallpapers.indices {
+            let item = next.wallpapers[index]
+            guard item.author == nil, let receipt = item.package,
+                  let manifest = credits[receipt.installation] else { continue }
+            next.wallpapers[index].author = manifest.author
+            next.wallpapers[index].tags = manifest.tags ?? []
         }
-
-        nextState.assignments[index]
-            .displayIdentity = currentIdentity
-
-        try commit(nextState)
-    }
-
-    func updateScalingMode(
-        _ scalingMode: WallpaperScalingMode,
-        for wallpaperID: UUID
-    ) throws -> Wallpaper {
-        var nextState = state
-
-        guard let index =
-            nextState.wallpapers.firstIndex(
-                where: {
-                    $0.id == wallpaperID
-                }
-            )
-        else {
-            throw WallpaperLibraryError.wallpaperNotFound
-        }
-
-        nextState.wallpapers[index]
-            .scalingMode = scalingMode
-
-        nextState.wallpapers[index]
-            .updatedAt = Date()
-
-        let updatedWallpaper =
-            nextState.wallpapers[index]
-
-        try commit(nextState)
-
-        return updatedWallpaper
-    }
-
-    private func commit(
-        _ nextState: WallpaperLibraryState
-    ) throws {
-        try persistence.save(
-            nextState
-        )
-
-        state = nextState
+        state = next
     }
 }
 
 enum WallpaperLibraryError: LocalizedError {
-    case duplicateWallpaperID
-    case wallpaperNotFound
-    case displayNotFound
+    case duplicateWallpaperID, wallpaperNotFound, displayNotFound, tooManyTags
+    case invalidText(Int)
 
     var errorDescription: String? {
         switch self {
-        case .duplicateWallpaperID:
-            return "A wallpaper with this ID already exists in the library."
-
-        case .wallpaperNotFound:
-            return "The selected wallpaper is no longer in the library."
-
-        case .displayNotFound:
-            return "The selected display is no longer connected."
+        case .duplicateWallpaperID: return "A wallpaper with this ID already exists in the library."
+        case .wallpaperNotFound: return "The selected wallpaper is no longer in the library."
+        case .displayNotFound: return "The selected display is no longer connected."
+        case .tooManyTags: return "Use up to 16 tags."
+        case .invalidText(let limit): return "Enter nonblank text without control characters, up to \(limit) UTF-8 bytes per field."
         }
     }
 }
@@ -286,7 +193,7 @@ extension WallpaperLibrary {
         if let previous, !approveUpdate(previous, manifest) { throw CancellationError() }
         let staged = try await transfer.stageImport(source, expected: manifest)
         var owned = staged
-        let installed: Wallpaper
+        var installed: Wallpaper
         let replaced: Wallpaper?
         do {
             try Task.checkCancellation()
@@ -307,6 +214,7 @@ extension WallpaperLibrary {
                 package: receipt, scalingMode: current?.scalingMode ?? .fill,
                 createdAt: current?.createdAt ?? now, updatedAt: now
             )
+            installed.applyPackageMetadata(manifest, replacing: current)
             var next = state
             if let index = next.wallpapers.firstIndex(where: { $0.id == owner }) {
                 guard current != nil else { throw WallpaperLibraryError.duplicateWallpaperID }

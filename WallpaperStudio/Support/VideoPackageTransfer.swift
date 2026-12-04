@@ -262,3 +262,17 @@ struct VideoPackageTransfer: Sendable {
         }
     }
 }
+
+extension VideoPackageTransfer {
+    func metadata(for item: Wallpaper) async throws -> WallpaperPackage {
+        guard let receipt = item.package else { throw PackageTransferError.invalidPackage }
+        let folder = try LocalDirectory.open(receipt.root(for: item, in: storage))
+        let bytes = try folder.read("manifest.json", limit: WallpaperPackage.manifestLimit)
+        let manifest = try WallpaperPackage.validate(bytes, appVersion: appVersion)
+        guard manifest.id == receipt.contentID, manifest.revision == receipt.revision,
+              manifest.entrypoint == receipt.movie, manifest.preview == receipt.cover else {
+            throw PackageTransferError.changed
+        }
+        return manifest
+    }
+}

@@ -15,6 +15,10 @@ struct WallpaperLibraryCell: View {
                 HStack {
                     Text(wallpaper.title).lineLimit(1)
                     Spacer(minLength: 2)
+                    if wallpaper.isFavorite {
+                        Image(systemName: "heart.fill").font(.caption)
+                            .foregroundStyle(.secondary).accessibilityLabel("Favorite")
+                    }
                     if applied {
                         Image(systemName: "checkmark.circle.fill")
                             .foregroundStyle(.tint)

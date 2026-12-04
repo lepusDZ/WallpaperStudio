@@ -21,7 +21,7 @@ struct WallpaperPackage: Codable, Equatable, Sendable {
     let minimumAppVersion: String
 
     private typealias Failure = PackageValidationError
-    private static let manifestLimit = 64 * 1024
+    static let manifestLimit = 64 * 1024
     private static let previewLimit = 8 * 1024 * 1024
     static let totalLimit: Int64 = 8 * 1024 * 1024 * 1024
 

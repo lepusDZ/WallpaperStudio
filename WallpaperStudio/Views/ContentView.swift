@@ -15,6 +15,9 @@ struct ContentView: View {
     @ObservedObject var library: WallpaperLibrary
     let onImport: () -> Void
     let onImportPackage: () -> Void
+    let onDropFiles: ([URL]) -> Void
+    let onDuplicate: (Wallpaper) -> Void
+    let onReveal: (Wallpaper) -> Void
     let onExport: (Wallpaper) -> Void
     let onApply: (UUID, DisplayID) -> Void
     let onClear: (DisplayID) -> Void
@@ -31,23 +34,18 @@ struct ContentView: View {
     @State private var requestedDisplay: DisplayDescriptor?
     @State private var pendingRemoval: Wallpaper?
 
-    private var visibleWallpapers: [Wallpaper] {
-        library.wallpapers.filter {
-            query.isEmpty || $0.title.localizedCaseInsensitiveContains(query)
-                || $0.originalFilename.localizedCaseInsensitiveContains(query)
-        }.sorted {
-            if sortByName {
-                let order = $0.title.localizedStandardCompare($1.title)
-                if order != .orderedSame { return order == .orderedAscending }
-            }
-            if $0.createdAt != $1.createdAt { return $0.createdAt > $1.createdAt }
-            return $0.id.uuidString < $1.id.uuidString
-        }
-    }
+    @State private var favoritesOnly = false
+    @State private var editing: Wallpaper?
+    @State private var editError: String?
 
     var body: some View {
-        let items = visibleWallpapers
-        NavigationStack { libraryGrid(items) }
+        let items = library.state.visible(query: query, favoritesOnly: favoritesOnly, sortByName: sortByName)
+        NavigationStack {
+            libraryGrid(items)
+                .dropDestination(for: URL.self, isEnabled: library.transferTask == nil) { urls, _ in
+                    onDropFiles(urls)
+                }
+        }
         .searchable(text: $query, placement: .toolbar, prompt: "Search wallpapers")
         .inspector(isPresented: $showInspector) {
             Group {
@@ -61,7 +59,10 @@ struct ContentView: View {
         }
         .toolbar {
             Button("Displays", systemImage: "display.2") { showDisplays = true }
-            if let task = library.packageTask {
+            if let task = library.transferTask {
+                if let progress = library.importProgress {
+                    Text(progress).font(.caption).foregroundStyle(.secondary)
+                }
                 Button("Cancel Transfer", systemImage: "xmark.circle") { task.cancel() }
             } else if !library.wallpapers.isEmpty {
                 Menu("Import", systemImage: "plus") {
@@ -80,6 +81,18 @@ struct ContentView: View {
             if !visible { selection.previewID = nil }
         }
         .onDisappear { selection.previewID = nil }
+        .sheet(item: $library.importReport) { ImportSummary(report: $0) }
+        .sheet(item: $editing) { item in
+            WallpaperEditor(item: item) { title, author, tags in
+                guard let current = library.wallpaper(withID: item.id), current.hasSameMedia(as: item)
+                else { throw WallpaperImportError.unavailable }
+                let edited = try library.edit(item.id, title: title, author: author, tags: tags)
+                engine.updateWallpaper(edited)
+            }
+        }
+        .alert("Could Not Save Favorite", isPresented: Binding(
+            get: { editError != nil }, set: { if !$0 { editError = nil } }
+        )) { Button("OK") {} } message: { Text(editError ?? "") }
         .sheet(isPresented: $showDisplays) { displaySheet }
         .alert("Remove “\(pendingRemoval?.title ?? "")”?", isPresented: Binding(
             get: { pendingRemoval != nil }, set: { if !$0 { pendingRemoval = nil } }
@@ -95,9 +108,15 @@ struct ContentView: View {
     private func libraryGrid(_ items: [Wallpaper]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("Library").font(.headline)
-                Spacer()
-                if !library.wallpapers.isEmpty {
+                if library.wallpapers.isEmpty {
+                    Text("Library").font(.headline)
+                } else {
+                    Picker("Show", selection: $favoritesOnly) {
+                        Text("All").tag(false)
+                        Text("Favorites").tag(true)
+                    }
+                    .pickerStyle(.segmented).labelsHidden().fixedSize()
+                    Spacer()
                     Picker("Sort by", selection: $sortByName) {
                         Text("Date added").tag(false)
                         Text("Name").tag(true)
@@ -110,10 +129,15 @@ struct ContentView: View {
                 ContentUnavailableView {
                     Label("No Wallpapers", systemImage: "photo.on.rectangle")
                 } actions: {
-                    Button("Import Video…", action: onImport)
-                    Button("Import Package…", action: onImportPackage)
-                        .disabled(library.packageTask != nil)
+                    HStack {
+                        Button("Import Video…", action: onImport)
+                        Button("Import Package…", action: onImportPackage)
+                    }
+                    .disabled(library.transferTask != nil)
                 }
+            } else if items.isEmpty && favoritesOnly && query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                ContentUnavailableView("No Favorites", systemImage: "heart",
+                                       description: Text("Select the heart on a wallpaper to add it here."))
             } else if items.isEmpty {
                 ContentUnavailableView.search(text: query)
             } else {
@@ -147,10 +171,22 @@ struct ContentView: View {
 
     @ViewBuilder
     private func fileActions(_ wallpaper: Wallpaper) -> some View {
-        Button("Export Package…") { onExport(wallpaper) }
-            .disabled(library.packageTask != nil || library.missingAssetIDs.contains(wallpaper.id))
+        let missing = library.missingAssetIDs.contains(wallpaper.id)
+        Button(wallpaper.package == nil ? "Rename…" : "Edit Details…") { editing = wallpaper }
+        Button(wallpaper.isFavorite ? "Remove from Favorites" : "Add to Favorites") { toggleFavorite(wallpaper) }
+        Divider()
+        Button("Show in Finder") { onReveal(wallpaper) }.disabled(missing)
+        if wallpaper.package == nil {
+            Button("Duplicate") { onDuplicate(wallpaper) }.disabled(missing || library.transferTask != nil)
+        }
+        Button("Export Package…") { onExport(wallpaper) }.disabled(missing || library.transferTask != nil)
         Divider()
         Button("Remove from Library…", role: .destructive) { pendingRemoval = wallpaper }
+    }
+
+    private func toggleFavorite(_ item: Wallpaper) {
+        do { engine.updateWallpaper(try library.toggleFavorite(item.id)) }
+        catch { editError = error.localizedDescription }
     }
 
     private func inspector(_ wallpaper: Wallpaper) -> some View {
@@ -182,10 +218,24 @@ struct ContentView: View {
                 HStack {
                     Text(wallpaper.title).font(.title2.bold()).textSelection(.enabled)
                     Spacer()
+                    Button {
+                        toggleFavorite(wallpaper)
+                    } label: {
+                        Image(systemName: wallpaper.isFavorite ? "heart.fill" : "heart")
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(wallpaper.isFavorite ? "Remove from Favorites" : "Add to Favorites")
                     Menu { fileActions(wallpaper) } label: {
                         Label("Wallpaper Options", systemImage: "ellipsis.circle")
                     }
                     .menuStyle(.borderlessButton).labelStyle(.iconOnly).fixedSize()
+                }
+                if let author = wallpaper.author {
+                    Text(author).font(.subheadline).textSelection(.enabled)
+                }
+                if !wallpaper.tags.isEmpty {
+                    Text(wallpaper.tags.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
+                        .lineLimit(2).help(wallpaper.tags.joined(separator: ", "))
                 }
                 Text([wallpaper.type.displayName, wallpaper.originalFileExtension.uppercased()]
                     .filter { !$0.isEmpty }.joined(separator: " · "))
@@ -212,6 +262,8 @@ struct ContentView: View {
                         }
                     }
                 }
+                Divider()
+                WallpaperDetails(item: wallpaper, assetURL: assetURL).id(wallpaper.assetRelativePath)
             }
             .padding()
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -264,7 +316,7 @@ struct ContentView: View {
                 ContentUnavailableView("No Connected Displays", systemImage: "display")
             } else {
                 List(engine.displays) { display in
-                    let wallpaper = engine.wallpaperAssignments[display.id]
+                    let wallpaper = engine.wallpaperAssignments[display.id].flatMap { library.wallpaper(withID: $0.id) }
                     HStack(spacing: 12) {
                         if let wallpaper {
                             WallpaperThumbnailView(thumbnailURL: thumbnailURL(wallpaper))
@@ -280,6 +332,7 @@ struct ContentView: View {
                         Button("Change Wallpaper") {
                             requestedDisplay = display
                             query = ""
+                            favoritesOnly = false
                             if let wallpaper { selection.select(wallpaper.id) }
                             showInspector = true
                             showDisplays = false
