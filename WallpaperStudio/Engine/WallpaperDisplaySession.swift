@@ -2,73 +2,29 @@ import Cocoa
 
 @MainActor
 final class WallpaperDisplaySession {
-
     private(set) var display: DisplayDescriptor
-
     private let windowController: WallpaperWindowController
 
     var onFailure: ((String) -> Void)? {
-        get { windowController.onFailure }
-        set { windowController.onFailure = newValue }
+        get { windowController.surface.onFailure }
+        set { windowController.surface.onFailure = newValue }
     }
 
-    private var isPlaying = false
-
-    init(
-        display: DisplayDescriptor,
-        screen: NSScreen,
-        sourceURL: URL,
-        scalingMode: WallpaperScalingMode
-    ) throws {
+    init(display: DisplayDescriptor, screen: NSScreen, source: WallpaperSource,
+         scalingMode: WallpaperScalingMode) throws {
         self.display = display
-
         windowController = try WallpaperWindowController(
-            display: display,
-            screen: screen,
-            sourceURL: sourceURL,
-            scalingMode: scalingMode
+            display: display, screen: screen, source: source, scalingMode: scalingMode
         )
     }
 
-    // MARK: - Lifecycle
+    func show() { windowController.window?.orderFront(nil) }
+    func apply(_ policy: PerformancePolicy) { windowController.surface.apply(policy) }
+    func stop() { windowController.stop() }
+    func setScalingMode(_ mode: WallpaperScalingMode) { windowController.surface.setScalingMode(mode) }
 
-    func show() {
-        windowController.showWallpaper(playing: false)
-    }
-
-    func setPlaying(_ playing: Bool) {
-        guard playing != isPlaying else { return }
-        isPlaying = playing
-        if playing {
-            windowController.resume()
-        } else {
-            windowController.pause()
-        }
-    }
-
-    func stop() {
-        windowController.stop()
-    }
-
-    // MARK: - Configuration
-
-    func setScalingMode(
-        _ mode: WallpaperScalingMode
-    ) {
-        windowController.setScalingMode(
-            mode
-        )
-    }
-
-    func update(
-        display: DisplayDescriptor,
-        screen: NSScreen
-    ) {
+    func update(display: DisplayDescriptor, screen: NSScreen) {
         self.display = display
-
-        windowController.updateDisplay(
-            display,
-            screen: screen
-        )
+        windowController.updateDisplay(display, screen: screen)
     }
 }

@@ -158,6 +158,7 @@ struct VideoPackageTransfer: Sendable {
     }
 
     func export(_ item: Wallpaper, to folder: URL) async throws -> URL {
+        guard item.type == .video else { throw PackageTransferError.unsupportedMovie }
         let access = folder.startAccessingSecurityScopedResource()
         defer { if access { folder.stopAccessingSecurityScopedResource() } }
         try Task.checkCancellation()

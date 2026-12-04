@@ -6,7 +6,7 @@ struct MenuBarControlView: View {
     @ObservedObject var library: WallpaperLibrary
     let onApply: (UUID, DisplayID) -> Void
     let onClearWallpaper: (DisplayID) -> Void
-    let thumbnailURL: (Wallpaper) -> URL
+    let thumbnailURL: (Wallpaper) -> URL?
 
     @Environment(\.openWindow) private var openWindow
     @State private var target: WallpaperDisplayTarget?

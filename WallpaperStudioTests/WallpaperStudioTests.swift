@@ -1162,6 +1162,35 @@ struct WallpaperStudioTests {
         #expect(engine.policy(for: b.id, enabled: false) == .paused)
     }
 
+    @Test
+    func changingRendererKeepsDisplayCoverageAndRestoresTheSavedAssignment() throws {
+        let engine = try isolatedEngine()
+        let storage = try temporaryStorage()
+        defer {
+            engine.shutdown()
+            try? FileManager.default.removeItem(at: storage.rootURL)
+        }
+        let display = makeDisplay(id: "external", name: "External", x: 0)
+        engine.handleTopologyChange(.compare(previous: [], current: [display]))
+        let library = WallpaperLibrary(persistence: .init(metadataURL: storage.metadataURL))
+        let video = fixture(path: "Library/movie.mov")
+        let aurora = try library.addAurora()
+        try library.assign(wallpaperID: aurora.id, to: display)
+        library.load()
+        #expect(library.assignments.map(\.wallpaperID) == [aurora.id])
+
+        _ = engine.assignWallpaper(video, to: display.id)
+        engine.updateFullscreenCoverage([display.id])
+        _ = engine.assignWallpaper(aurora, to: display.id)
+        #expect(engine.policy(for: display.id, enabled: true) == .paused)
+        _ = engine.assignWallpaper(video, to: display.id)
+        #expect(engine.policy(for: display.id, enabled: true) == .paused)
+        engine.updateFullscreenCoverage([])
+        #expect(engine.policy(for: display.id, enabled: true) == .active(.source))
+        _ = try library.remove(wallpaperID: aurora.id)
+        #expect(library.assignments.isEmpty)
+    }
+
     private func isolatedEngine() throws -> WallpaperEngine {
         let storage = WallpaperStorage(rootURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
         let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))

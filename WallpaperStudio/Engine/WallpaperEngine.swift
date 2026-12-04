@@ -39,6 +39,8 @@ final class WallpaperEngine: ObservableObject {
 
     @Published private(set) var playbackErrors: [DisplayID: String] = [:]
 
+    @Published private(set) var previewPolicy: PerformancePolicy = .active(.fps30)
+
     private var fullscreenDisplays: Set<DisplayID> = []
 
     var hasAnyWallpaperAssignment: Bool {
@@ -107,11 +109,9 @@ final class WallpaperEngine: ObservableObject {
             return true
         }
 
-        fullscreenDisplays.remove(displayID)
+        // Coverage belongs to the display and survives a change of renderer.
         playbackErrors[displayID] = nil
-        wallpaperAssignments[
-            displayID
-        ] = wallpaper
+        wallpaperAssignments[displayID] = wallpaper
 
         Logger.engine.info(
             "Assigned \(wallpaper.displayName, privacy: .public) to display \(displayID.rawValue, privacy: .public)"
@@ -285,7 +285,7 @@ final class WallpaperEngine: ObservableObject {
             return
         }
 
-        displaySessions[displayID]?.setPlaying(false)
+        displaySessions[displayID]?.apply(.paused)
 
         Logger.engine.info(
             "Paused wallpaper on display \(displayID.rawValue, privacy: .public)"
@@ -301,7 +301,7 @@ final class WallpaperEngine: ObservableObject {
             return
         }
 
-        displaySessions[displayID]?.setPlaying(policy(for: displayID) != .paused)
+        displaySessions[displayID]?.apply(policy(for: displayID))
 
         Logger.engine.info(
             "Resumed wallpaper on display \(displayID.rawValue, privacy: .public)"
@@ -343,7 +343,7 @@ final class WallpaperEngine: ObservableObject {
             profiles.overrides[previous.rawValue] = nil
             setProfile(profile, for: current)
         }
-        displaySessions[current]?.setPlaying(policy(for: current) != .paused)
+        displaySessions[current]?.apply(policy(for: current))
     }
 
     func updateFullscreenCoverage(_ covered: Set<DisplayID>) {
@@ -351,7 +351,7 @@ final class WallpaperEngine: ObservableObject {
         let changed = fullscreenDisplays.symmetricDifference(connected)
         fullscreenDisplays = connected
         for id in changed {
-            displaySessions[id]?.setPlaying(policy(for: id) != .paused)
+            displaySessions[id]?.apply(policy(for: id))
         }
     }
 
@@ -363,8 +363,13 @@ final class WallpaperEngine: ObservableObject {
     }
 
     private func refreshPlayback() {
+        let preview = PerformancePolicy.evaluate(
+            system: systemMonitor.state, profile: PerformanceProfile(frameRate: .fps30),
+            globalPlaybackEnabled: true, displayPaused: false
+        )
+        if previewPolicy != preview { previewPolicy = preview }
         for (display, session) in displaySessions {
-            session.setPlaying(policy(for: display) != .paused)
+            session.apply(policy(for: display))
         }
     }
 
@@ -480,30 +485,19 @@ final class WallpaperEngine: ObservableObject {
         guard let wallpaper = wallpaperAssignments[display.id] else { return }
 
         do {
-            let url = try wallpaperStorage.assetURL(for: wallpaper)
-            guard FileManager.default.isReadableFile(atPath: url.path) else {
-                throw VideoImportError.fileNotFound
-            }
             guard let screen = displayManager.screen(for: display.id) else { return }
-            let session =
-                try WallpaperDisplaySession(
-                    display: display,
-                    screen: screen,
-                    sourceURL: url,
-                    scalingMode: wallpaper.scalingMode
-                )
-
-            displaySessions[
-                display.id
-            ] = session
-
+            let source = try WallpaperSource(wallpaper, assetURL: wallpaperStorage.assetURL(for:))
+            let session = try WallpaperDisplaySession(
+                display: display, screen: screen, source: source, scalingMode: wallpaper.scalingMode
+            )
+            displaySessions[display.id] = session
             playbackErrors[display.id] = nil
             session.onFailure = { [weak self, weak session] message in
                 guard let self, let session, self.displaySessions[display.id] === session else { return }
                 self.recordFailure(message, display: display)
             }
             session.show()
-            session.setPlaying(policy(for: display.id, enabled: globalPlaybackEnabled) != .paused)
+            session.apply(policy(for: display.id, enabled: globalPlaybackEnabled))
 
             Logger.engine.info(
                 """
@@ -519,8 +513,8 @@ final class WallpaperEngine: ObservableObject {
 
     private func recordFailure(_ message: String, display: DisplayDescriptor) {
         displaySessions.removeValue(forKey: display.id)?.stop()
-        playbackErrors[display.id] = "\(display.name): \(message) Reapply to retry or import a new copy."
-        Logger.engine.error("Playback failed on \(display.name, privacy: .public): \(message, privacy: .public). Reapply or reimport the asset.")
+        playbackErrors[display.id] = "\(display.name): \(message) Reapply to retry."
+        Logger.engine.error("Playback failed on \(display.name, privacy: .public): \(message, privacy: .public). Reapply to retry.")
     }
 
     func assetsDidDisappear(_ ids: Set<UUID>) {

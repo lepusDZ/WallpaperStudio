@@ -23,8 +23,8 @@ struct ContentView: View {
     let onClear: (DisplayID) -> Void
     let onRemove: (UUID) -> Void
     let onScalingModeChange: (UUID, WallpaperScalingMode) -> Void
-    let thumbnailURL: (Wallpaper) -> URL
-    let assetURL: (Wallpaper) -> URL?
+    let thumbnailURL: (Wallpaper) -> URL?
+    let assetURL: (Wallpaper) throws -> URL
 
     @State private var selection = LibrarySelection()
     @State private var query = ""
@@ -65,9 +65,13 @@ struct ContentView: View {
                 }
                 Button("Cancel Transfer", systemImage: "xmark.circle") { task.cancel() }
             } else if !library.wallpapers.isEmpty {
-                Menu("Import", systemImage: "plus") {
+                Menu("Add Wallpaper", systemImage: "plus") {
                     Button("Import Video…", action: onImport)
                     Button("Import Package…", action: onImportPackage)
+                    if !library.wallpapers.contains(where: { $0.type == .aurora }) {
+                        Divider()
+                        Button("Add Aurora", action: addAurora)
+                    }
                 }
             }
             SettingsLink { Label("Settings", systemImage: "gearshape") }
@@ -90,7 +94,7 @@ struct ContentView: View {
                 engine.updateWallpaper(edited)
             }
         }
-        .alert("Could Not Save Favorite", isPresented: Binding(
+        .alert("Could Not Save Library", isPresented: Binding(
             get: { editError != nil }, set: { if !$0 { editError = nil } }
         )) { Button("OK") {} } message: { Text(editError ?? "") }
         .sheet(isPresented: $showDisplays) { displaySheet }
@@ -99,8 +103,12 @@ struct ContentView: View {
         ), presenting: pendingRemoval) { wallpaper in
             Button("Remove", role: .destructive) { onRemove(wallpaper.id) }
             Button("Cancel", role: .cancel) {}
-        } message: { _ in
-            Text("This removes the managed copy and clears its display assignments. Your original video is kept.")
+        } message: { wallpaper in
+            if wallpaper.type == .aurora {
+                Text("This clears its display assignments. You can add Aurora again at any time.")
+            } else {
+                Text("This removes the managed copy and clears its display assignments. Your original video is kept.")
+            }
         }
         .environment(\.thumbnailRevision, library.thumbnailRevision)
     }
@@ -129,9 +137,12 @@ struct ContentView: View {
                 ContentUnavailableView {
                     Label("No Wallpapers", systemImage: "photo.on.rectangle")
                 } actions: {
-                    HStack {
-                        Button("Import Video…", action: onImport)
-                        Button("Import Package…", action: onImportPackage)
+                    VStack(spacing: 10) {
+                        HStack {
+                            Button("Import Video…", action: onImport)
+                            Button("Import Package…", action: onImportPackage)
+                        }
+                        Button("Add Aurora", action: addAurora)
                     }
                     .disabled(library.transferTask != nil)
                 }
@@ -165,6 +176,18 @@ struct ContentView: View {
         .frame(minWidth: 370, maxWidth: .infinity, minHeight: 360, maxHeight: .infinity, alignment: .topLeading)
     }
 
+    private func addAurora() {
+        do {
+            let item = try library.addAurora()
+            query = ""
+            favoritesOnly = false
+            requestedDisplay = nil
+            selection.select(item.id)
+            selection.previewID = item.id
+            showInspector = true
+        } catch { editError = error.localizedDescription }
+    }
+
     private func assignedDisplays(_ wallpaper: Wallpaper) -> [DisplayDescriptor] {
         engine.displays.filter { engine.wallpaperAssignments[$0.id]?.id == wallpaper.id }
     }
@@ -174,12 +197,14 @@ struct ContentView: View {
         let missing = library.missingAssetIDs.contains(wallpaper.id)
         Button(wallpaper.package == nil ? "Rename…" : "Edit Details…") { editing = wallpaper }
         Button(wallpaper.isFavorite ? "Remove from Favorites" : "Add to Favorites") { toggleFavorite(wallpaper) }
-        Divider()
-        Button("Show in Finder") { onReveal(wallpaper) }.disabled(missing)
-        if wallpaper.package == nil {
-            Button("Duplicate") { onDuplicate(wallpaper) }.disabled(missing || library.transferTask != nil)
+        if wallpaper.type == .video {
+            Divider()
+            Button("Show in Finder") { onReveal(wallpaper) }.disabled(missing)
+            if wallpaper.package == nil {
+                Button("Duplicate") { onDuplicate(wallpaper) }.disabled(missing || library.transferTask != nil)
+            }
+            Button("Export Package…") { onExport(wallpaper) }.disabled(missing || library.transferTask != nil)
         }
-        Button("Export Package…") { onExport(wallpaper) }.disabled(missing || library.transferTask != nil)
         Divider()
         Button("Remove from Library…", role: .destructive) { pendingRemoval = wallpaper }
     }
@@ -194,11 +219,12 @@ struct ContentView: View {
         let displays = assignedDisplays(wallpaper)
         return ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                if selection.previewID == wallpaper.id, !missing, let url = assetURL(wallpaper) {
+                if selection.previewID == wallpaper.id, !missing,
+                   let source = try? WallpaperSource(wallpaper, assetURL: assetURL) {
                     Color.black.aspectRatio(16.0 / 9, contentMode: .fit)
                         .overlay {
-                            WallpaperPreview(url: url) { selection.previewID = nil }
-                                .id(url)
+                            WallpaperPreview(source: source, policy: engine.previewPolicy) { selection.previewID = nil }
+                                .id(source)
                         }
                     Button("Close Preview") { selection.previewID = nil }
                 } else {
@@ -245,14 +271,16 @@ struct ContentView: View {
                     Label("Video file missing. Restore the managed file or import a new copy.",
                           systemImage: "exclamationmark.triangle")
                 }
-                Divider()
-                Text("Appearance").font(.headline)
-                Picker("Scaling", selection: Binding(get: { wallpaper.scalingMode }, set: {
-                    onScalingModeChange(wallpaper.id, $0)
-                })) {
-                    ForEach(WallpaperScalingMode.allCases, id: \.self) { Text($0.displayName).tag($0) }
+                if wallpaper.type == .video {
+                    Divider()
+                    Text("Appearance").font(.headline)
+                    Picker("Scaling", selection: Binding(get: { wallpaper.scalingMode }, set: {
+                        onScalingModeChange(wallpaper.id, $0)
+                    })) {
+                        ForEach(WallpaperScalingMode.allCases, id: \.self) { Text($0.displayName).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
                 }
-                .pickerStyle(.segmented)
                 if !displays.isEmpty {
                     Text("Applied to").font(.subheadline).foregroundStyle(.secondary)
                     ForEach(displays) { display in
@@ -262,8 +290,11 @@ struct ContentView: View {
                         }
                     }
                 }
-                Divider()
-                WallpaperDetails(item: wallpaper, assetURL: assetURL).id(wallpaper.assetRelativePath)
+                if wallpaper.type == .video {
+                    Divider()
+                    WallpaperDetails(item: wallpaper, assetURL: { try? assetURL($0) })
+                        .id(wallpaper.assetRelativePath)
+                }
             }
             .padding()
             .frame(maxWidth: .infinity, alignment: .leading)

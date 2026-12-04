@@ -1,65 +1,133 @@
 import AVKit
 import SwiftUI
 
-/// The player belongs to this inspector only. Window closure can precede SwiftUI teardown.
+/// Inline playback controls belong to the inspector's player only.
+@MainActor
+final class VideoPreviewRenderer: WallpaperRenderer {
+    private let playerView: AVPlayerView
+    private var observation: NSKeyValueObservation?
+    private var active = false
+    private var resumeOnActivation = true
+    var onFailure: ((String) -> Void)?
+    var view: NSView { playerView }
+
+    init(url: URL, frame: CGRect) {
+        let item = AVPlayerItem(asset: AVURLAsset.wallpaperMovie(url))
+        let player = AVPlayer(playerItem: item)
+        player.isMuted = true
+        playerView = AVPlayerView(frame: frame)
+        playerView.controlsStyle = .inline
+        playerView.player = player
+        observation = item.observe(\.status, options: [.initial, .new]) { @Sendable [weak self] _, _ in
+            Task { @MainActor in
+                guard let self, let item = self.playerView.player?.currentItem, item.status == .failed else { return }
+                self.onFailure?(item.error?.localizedDescription ?? "Unable to preview this video.")
+            }
+        }
+    }
+
+    func apply(_ policy: PerformancePolicy) {
+        guard let player = playerView.player, active != (policy != .paused) else { return }
+        active = policy != .paused
+        if active {
+            if resumeOnActivation { player.play() }
+        } else {
+            resumeOnActivation = player.timeControlStatus != .paused
+            player.pause()
+        }
+    }
+
+    func setScalingMode(_ mode: WallpaperScalingMode) {
+        playerView.videoGravity = mode.avVideoGravity
+    }
+
+    func stop() {
+        observation?.invalidate()
+        observation = nil
+        onFailure = nil
+        playerView.player?.pause()
+        playerView.player?.replaceCurrentItem(with: nil)
+        playerView.player = nil
+    }
+}
+
 struct WallpaperPreview: NSViewRepresentable {
-    let url: URL
+    let source: WallpaperSource
+    let policy: PerformancePolicy
     let onWindowClose: () -> Void
 
-    final class PlayerView: NSView {
+    final class PreviewSurface: WallpaperSurface {
         var onWindowClose: (() -> Void)?
-        let playbackView = AVPlayerView()
-
-        override init(frame frameRect: NSRect) {
-            super.init(frame: frameRect)
-            playbackView.frame = bounds
-            playbackView.autoresizingMask = [.width, .height]
-            playbackView.controlsStyle = .inline
-            addSubview(playbackView)
+        var requestedPolicy: PerformancePolicy = .paused {
+            didSet { refreshVisibility() }
         }
 
-        required init?(coder: NSCoder) { return nil }
-
         override func viewWillMove(toWindow newWindow: NSWindow?) {
+            let center = NotificationCenter.default
             if let window {
-                NotificationCenter.default.removeObserver(self, name: NSWindow.willCloseNotification, object: window)
+                center.removeObserver(self, name: NSWindow.willCloseNotification, object: window)
+                center.removeObserver(self, name: NSWindow.didChangeOcclusionStateNotification, object: window)
             }
+            apply(.paused)
             if let newWindow {
-                NotificationCenter.default.addObserver(self, selector: #selector(windowClosing(_:)),
-                    name: NSWindow.willCloseNotification, object: newWindow)
-            } else {
-                stopPreview()
+                center.addObserver(self, selector: #selector(windowClosing(_:)),
+                                   name: NSWindow.willCloseNotification, object: newWindow)
+                center.addObserver(self, selector: #selector(visibilityChanged(_:)),
+                                   name: NSWindow.didChangeOcclusionStateNotification, object: newWindow)
             }
             super.viewWillMove(toWindow: newWindow)
         }
 
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            refreshVisibility()
+        }
+
+        @objc private func visibilityChanged(_ notification: Notification) { refreshVisibility() }
+
+        private func refreshVisibility() {
+            apply(window?.occlusionState.contains(.visible) == true ? requestedPolicy : .paused)
+        }
+
         @objc private func windowClosing(_ notification: Notification) {
-            stopPreview()
+            stop()
             onWindowClose?()
         }
 
-        func stopPreview() {
-            let player = playbackView.player
-            player?.pause()
-            player?.replaceCurrentItem(with: nil)
-            playbackView.player = nil
+        func showFailure(_ message: String) {
+            stop()
+            let label = NSTextField(wrappingLabelWithString: message)
+            label.textColor = .white
+            label.alignment = .center
+            label.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(label)
+            NSLayoutConstraint.activate([
+                label.centerXAnchor.constraint(equalTo: centerXAnchor),
+                label.centerYAnchor.constraint(equalTo: centerYAnchor),
+                label.widthAnchor.constraint(equalTo: widthAnchor, multiplier: 0.9)
+            ])
         }
     }
 
-    func makeNSView(context: Context) -> PlayerView {
-        let view = PlayerView(frame: .zero)
-        view.onWindowClose = onWindowClose
-        let player = AVPlayer(playerItem: AVPlayerItem(asset: AVURLAsset.wallpaperMovie(url)))
-        player.isMuted = true
-        view.playbackView.player = player
-        player.play()
-        return view
+    func makeNSView(context: Context) -> PreviewSurface {
+        let surface = PreviewSurface(frame: .zero, role: .preview)
+        surface.onWindowClose = onWindowClose
+        surface.onFailure = { [weak surface] message in surface?.showFailure(message) }
+        do {
+            surface.install(try source.makeRenderer(for: .preview, frame: surface.bounds, scaling: .fit))
+        } catch {
+            surface.showFailure(error.localizedDescription)
+        }
+        return surface
     }
 
-    func updateNSView(_ nsView: PlayerView, context: Context) {}
+    func updateNSView(_ surface: PreviewSurface, context: Context) {
+        surface.onWindowClose = onWindowClose
+        surface.requestedPolicy = policy
+    }
 
-    static func dismantleNSView(_ nsView: PlayerView, coordinator: ()) {
-        nsView.onWindowClose = nil
-        nsView.stopPreview()
+    static func dismantleNSView(_ surface: PreviewSurface, coordinator: ()) {
+        surface.onWindowClose = nil
+        surface.stop()
     }
 }

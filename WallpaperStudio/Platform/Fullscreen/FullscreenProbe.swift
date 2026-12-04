@@ -15,7 +15,7 @@ enum FullscreenProbe {
     }
 
     private static func context() -> Context? {
-        let surfaces = NSApp.windows.filter { $0.contentView is VideoWallpaperView }
+        let surfaces = NSApp.windows.filter { WallpaperSurface.ownsDesktop($0) }
         var displays: [Evidence.Display] = []
         for screen in NSScreen.screens {
             guard let id = screen.cgDirectDisplayID else { return nil }

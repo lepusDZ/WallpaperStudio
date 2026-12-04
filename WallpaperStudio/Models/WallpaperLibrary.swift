@@ -29,10 +29,22 @@ final class WallpaperLibrary: ObservableObject {
 
     func refreshMissingAssets(in storage: WallpaperStorage) {
         let missing = Set(wallpapers.compactMap { wallpaper -> UUID? in
+            guard wallpaper.type == .video else { return nil }
             guard let path = try? storage.assetURL(for: wallpaper).path else { return wallpaper.id }
             return FileManager.default.isReadableFile(atPath: path) ? nil : wallpaper.id
         })
         if missing != missingAssetIDs { missingAssetIDs = missing }
+    }
+
+    /// Adding the built-in wallpaper never assigns a display or creates a media file.
+    func addAurora() throws -> Wallpaper {
+        if let existing = wallpapers.first(where: { $0.type == .aurora }) { return existing }
+        let now = Date()
+        let item = Wallpaper(id: UUID(), title: "Aurora", assetRelativePath: "",
+                             originalFilename: "", originalFileExtension: "", type: .aurora,
+                             createdAt: now, updatedAt: now)
+        try add(item)
+        return item
     }
 
     func add(_ wallpaper: Wallpaper) throws {
@@ -72,7 +84,7 @@ final class WallpaperLibrary: ObservableObject {
     }
 
     func removeFiles(for removed: Wallpaper, in storage: WallpaperStorage) throws {
-        guard wallpaper(withID: removed.id) == nil else { return }
+        guard removed.type == .video, wallpaper(withID: removed.id) == nil else { return }
         if removed.package == nil { try storage.removeThumbnail(for: removed.id) }
         // A legacy filename can belong to several library entries.
         guard !wallpapers.contains(where: {

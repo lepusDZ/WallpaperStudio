@@ -1,200 +1,43 @@
 import Cocoa
-import OSLog
 
 @MainActor
-final class WallpaperWindowController:
-    NSWindowController {
-
+final class WallpaperWindowController: NSWindowController {
     let displayID: DisplayID
+    let surface: WallpaperSurface
+    private var stopped = false
 
-    private let videoView:
-        VideoWallpaperView
+    init(display: DisplayDescriptor, screen: NSScreen, source: WallpaperSource,
+         scalingMode: WallpaperScalingMode) throws {
+        displayID = display.id
+        let frame = CGRect(origin: .zero, size: screen.frame.size)
+        let surface = WallpaperSurface(frame: frame, role: .desktop)
+        surface.install(try source.makeRenderer(for: .desktop, frame: frame, scaling: scalingMode))
+        self.surface = surface
 
-    var onFailure: ((String) -> Void)? {
-        get { videoView.onFailure }
-        set { videoView.onFailure = newValue }
-    }
-
-    private var isStopped = false
-
-    init(
-        display: DisplayDescriptor,
-        screen: NSScreen,
-        sourceURL: URL,
-        scalingMode:
-            WallpaperScalingMode
-    ) throws {
-
-        let contentFrame =
-            NSRect(
-                origin: .zero,
-                size:
-                    screen.frame.size
-            )
-
-        let videoView =
-            try VideoWallpaperView(
-                frame:
-                    contentFrame,
-                sourceURL:
-                    sourceURL,
-                scalingMode:
-                    scalingMode
-            )
-
-        videoView.autoresizingMask = [
-            .width,
-            .height
-        ]
-
-        let window =
-            NSWindow(
-                contentRect:
-                    screen.frame,
-                styleMask:
-                    [.borderless],
-                backing:
-                    .buffered,
-                defer:
-                    false
-            )
-
-        window.isReleasedWhenClosed =
-            false
-
-        window.collectionBehavior = [
-            .canJoinAllSpaces,
-            .stationary,
-            .ignoresCycle
-        ]
-
-        window.backgroundColor =
-            .black
-
+        let window = NSWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+        window.backgroundColor = .black
         window.hasShadow = false
-
-        window.ignoresMouseEvents =
-            true
-
-        window.level =
-            NSWindow.Level(
-                rawValue:
-                    Int(
-                        CGWindowLevelForKey(
-                            .desktopWindow
-                        )
-                    )
-            )
-
-        window.contentView =
-            videoView
-
-        self.displayID =
-            display.id
-
-        self.videoView =
-            videoView
-
-        super.init(
-            window: window
-        )
-
-        Logger.display.debug(
-            "WallpaperWindowController created for \(display.name, privacy: .public) [\(display.id.rawValue, privacy: .public)]"
-        )
+        window.ignoresMouseEvents = true
+        window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)))
+        window.contentView = surface
+        super.init(window: window)
     }
 
-    required init?(coder: NSCoder) {
-        fatalError(
-            "WallpaperWindowController does not support NSCoder"
-        )
-    }
+    required init?(coder: NSCoder) { return nil }
 
-    deinit {
-        Logger.display.debug(
-            "WallpaperWindowController released for \(self.displayID.rawValue, privacy: .public)"
-        )
-    }
-
-    // MARK: - Lifecycle
-
-    func showWallpaper(
-        playing: Bool
-    ) {
-        guard !isStopped else {
-            return
-        }
-
-        window?.orderFront(nil)
-
-        if playing {
-            videoView.resume()
-        }
-    }
-
-    func pause() {
-        guard !isStopped else {
-            return
-        }
-
-        videoView.pause()
-    }
-
-    func resume() {
-        guard !isStopped else {
-            return
-        }
-
-        videoView.resume()
+    func updateDisplay(_ display: DisplayDescriptor, screen: NSScreen) {
+        guard !stopped, display.id == displayID else { return }
+        window?.setFrame(screen.frame, display: true)
     }
 
     func stop() {
-        guard !isStopped else {
-            return
-        }
-
-        isStopped = true
-
-        videoView.stop()
-
+        guard !stopped else { return }
+        stopped = true
+        surface.stop()
         window?.contentView = nil
         window?.close()
         window = nil
-    }
-
-    // MARK: - Display Updates
-
-    func updateDisplay(
-        _ display: DisplayDescriptor,
-        screen: NSScreen
-    ) {
-        guard display.id == displayID,
-              !isStopped
-        else {
-            return
-        }
-
-        window?.setFrame(
-            screen.frame,
-            display: true
-        )
-
-        Logger.display.info(
-            "Wallpaper surface updated for \(display.name, privacy: .public): \(NSStringFromRect(screen.frame), privacy: .public)"
-        )
-    }
-
-    func setScalingMode(
-        _ mode: WallpaperScalingMode
-    ) {
-        guard !isStopped else {
-            return
-        }
-
-        videoView.scalingMode = mode
-
-        Logger.display.debug(
-            "Scaling mode \(mode.displayName, privacy: .public) applied to display \(self.displayID.rawValue, privacy: .public)"
-        )
     }
 }

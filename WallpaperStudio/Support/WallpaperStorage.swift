@@ -13,7 +13,8 @@ struct WallpaperStorage: Sendable {
         thumbnailsURL.appendingPathComponent("\(id.uuidString).jpg")
     }
 
-    func thumbnailURL(for item: Wallpaper) -> URL {
+    func thumbnailURL(for item: Wallpaper) -> URL? {
+        guard item.type == .video else { return nil }
         if let receipt = item.package, let folder = try? receipt.root(for: item, in: self) {
             return folder.appendingPathComponent(receipt.cover)
         }
@@ -81,6 +82,7 @@ struct WallpaperStorage: Sendable {
     }
 
     func assetURL(for wallpaper: Wallpaper) throws -> URL {
+        guard wallpaper.type == .video else { throw WallpaperStorageError.invalidManagedPath }
         if let receipt = wallpaper.package {
             return try receipt.fileURL(for: wallpaper, in: self, preview: false)
         }
@@ -104,6 +106,7 @@ struct WallpaperStorage: Sendable {
     }
 
     func removeAsset(for wallpaper: Wallpaper) throws {
+        guard wallpaper.type == .video else { return }
         if let receipt = wallpaper.package {
             try receipt.remove(for: wallpaper, in: self)
             return

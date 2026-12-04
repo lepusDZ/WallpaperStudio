@@ -42,7 +42,7 @@ final class FullscreenPolicyMonitor {
                                        object: nil, queue: .main) { [weak self] note in
             guard let window = note.object as? NSWindow else { return }
             MainActor.assumeIsolated {
-                guard window.contentView is VideoWallpaperView else { return }
+                guard WallpaperSurface.ownsDesktop(window) else { return }
                 self?.invalidate(display: window.screen?.cgDirectDisplayID)
             }
         }

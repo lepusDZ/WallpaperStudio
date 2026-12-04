@@ -48,6 +48,26 @@ extension EnvironmentValues {
 }
 
 struct WallpaperThumbnailView: View {
+    let thumbnailURL: URL?
+
+    var body: some View {
+        if let thumbnailURL {
+            FileThumbnail(thumbnailURL: thumbnailURL)
+        } else {
+            // Gallery cells never create a GPU render loop.
+            LinearGradient(colors: [
+                Color(red: 0.03, green: 0.06, blue: 0.16),
+                Color(red: 0.32, green: 0.20, blue: 0.66),
+                Color(red: 0.05, green: 0.60, blue: 0.56),
+                Color(red: 0.08, green: 0.04, blue: 0.19)
+            ], startPoint: .topLeading, endPoint: .bottomTrailing)
+            .aspectRatio(16.0 / 9, contentMode: .fit)
+            .accessibilityHidden(true)
+        }
+    }
+}
+
+private struct FileThumbnail: View {
     let thumbnailURL: URL
     @Environment(\.thumbnailRevision) private var revision
     @State private var loaded: (request: Request, image: CGImage)?

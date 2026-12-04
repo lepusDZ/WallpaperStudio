@@ -1,0 +1,176 @@
+import MetalKit
+import QuartzCore
+
+extension PerformancePolicy {
+    var metalFramesPerSecond: Int? {
+        switch self {
+        case .paused: return nil
+        case .active(let rate): return rate == .source ? 60 : rate.rawValue
+        case .reduced(let rate): return rate == .source ? 30 : min(rate.rawValue, 30)
+        }
+    }
+}
+
+/// Time advances only while the surface is active. Rate changes leave the phase intact.
+struct AuroraClock {
+    private var accumulated: TimeInterval = 0
+    private var started: TimeInterval?
+
+    mutating func setRunning(_ running: Bool, at now: TimeInterval) {
+        if running {
+            if started == nil { started = now }
+        } else if let start = started {
+            accumulated += max(0, now - start)
+            started = nil
+        }
+    }
+
+    func phase(at now: TimeInterval) -> Float {
+        let elapsed = accumulated + (started.map { max(0, now - $0) } ?? 0)
+        return Float(elapsed.truncatingRemainder(dividingBy: 90) * (2 * Double.pi / 90))
+    }
+}
+
+enum AuroraError: LocalizedError {
+    case device, shader, command
+
+    var errorDescription: String? {
+        switch self {
+        case .device: return "Metal is unavailable on this Mac."
+        case .shader: return "The Aurora shaders are missing from the app."
+        case .command: return "Metal couldn’t prepare a frame for Aurora."
+        }
+    }
+}
+
+/// Active displays and previews can share immutable state and a submission queue.
+/// The last surface to stop releases the resources.
+@MainActor
+private final class AuroraResources {
+    private static weak var shared: AuroraResources?
+    static let format = MTLPixelFormat.bgra8Unorm
+    let device: any MTLDevice
+    let queue: any MTLCommandQueue
+    let pipeline: any MTLRenderPipelineState
+
+    static func acquire() throws -> AuroraResources {
+        if let shared { return shared }
+        let resources = try AuroraResources()
+        shared = resources
+        return resources
+    }
+
+    private init() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else { throw AuroraError.device }
+        guard let queue = device.makeCommandQueue() else { throw AuroraError.command }
+        guard let library = device.makeDefaultLibrary(),
+              let vertex = library.makeFunction(name: "auroraVertex"),
+              let fragment = library.makeFunction(name: "auroraFragment") else { throw AuroraError.shader }
+        let descriptor = MTLRenderPipelineDescriptor()
+        descriptor.label = "Aurora"
+        descriptor.vertexFunction = vertex
+        descriptor.fragmentFunction = fragment
+        descriptor.colorAttachments[0].pixelFormat = Self.format
+        self.device = device
+        self.queue = queue
+        pipeline = try device.makeRenderPipelineState(descriptor: descriptor)
+    }
+}
+
+@MainActor
+final class AuroraRenderer: NSObject, WallpaperRenderer, MTKViewDelegate {
+    private let canvas: MTKView
+    private var resources: AuroraResources?
+    private var clock = AuroraClock()
+    private let slots = DispatchSemaphore(value: 2)
+    private var drawableSize: CGSize
+    var view: NSView { canvas }
+    var onFailure: ((String) -> Void)?
+
+    init(frame: CGRect) throws {
+        let resources = try AuroraResources.acquire()
+        self.resources = resources
+        let canvas = MTKView(frame: frame, device: resources.device)
+        canvas.isPaused = true
+        canvas.enableSetNeedsDisplay = false
+        canvas.colorPixelFormat = AuroraResources.format
+        canvas.framebufferOnly = true
+        canvas.autoResizeDrawable = true
+        self.canvas = canvas
+        drawableSize = canvas.drawableSize
+        super.init()
+        canvas.delegate = self
+    }
+
+    func apply(_ policy: PerformancePolicy) {
+        guard resources != nil else { return }
+        let rate = policy.metalFramesPerSecond
+        clock.setRunning(rate != nil, at: CACurrentMediaTime())
+        if let rate {
+            if canvas.preferredFramesPerSecond != rate { canvas.preferredFramesPerSecond = rate }
+            canvas.isPaused = false
+        } else {
+            canvas.isPaused = true
+        }
+    }
+
+    // There is no source rectangle to crop. The shader fills the current drawable.
+    func setScalingMode(_ mode: WallpaperScalingMode) {}
+
+    func stop() {
+        guard resources != nil else { return }
+        canvas.isPaused = true
+        canvas.delegate = nil
+        canvas.releaseDrawables()
+        canvas.device = nil
+        resources = nil
+        onFailure = nil
+    }
+
+    isolated deinit { stop() }
+
+    func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
+        drawableSize = size
+    }
+
+    func draw(in view: MTKView) {
+        guard let resources, !view.isPaused, view.window != nil,
+              drawableSize.width > 0, drawableSize.height > 0,
+              slots.wait(timeout: .now()) == .success else { return }
+
+        var submitted = false
+        defer { if !submitted { slots.signal() } }
+        // A drawable can be temporarily unavailable during a display move or resize.
+        guard let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable else { return }
+        guard let command = resources.queue.makeCommandBuffer(),
+              let encoder = command.makeRenderCommandEncoder(descriptor: pass) else {
+            fail(AuroraError.command.localizedDescription)
+            return
+        }
+
+        // Use the acquired texture's pixels, even during a backing-scale transition.
+        var frame = SIMD4<Float>(Float(drawable.texture.width), Float(drawable.texture.height),
+                                 clock.phase(at: CACurrentMediaTime()), 0)
+        encoder.setRenderPipelineState(resources.pipeline)
+        encoder.setFragmentBytes(&frame, length: MemoryLayout<SIMD4<Float>>.stride, index: 0)
+        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        encoder.endEncoding()
+
+        command.addCompletedHandler { [weak self, slots] buffer in
+            slots.signal()
+            guard buffer.status == .error else { return }
+            let message = buffer.error?.localizedDescription ?? "Metal failed to render Aurora."
+            Task { @MainActor [weak self] in self?.fail(message) }
+        }
+        command.present(drawable)
+        submitted = true
+        command.commit()
+    }
+
+    private func fail(_ message: String) {
+        guard resources != nil else { return }
+        let report = onFailure
+        stop()
+        report?(message)
+    }
+}

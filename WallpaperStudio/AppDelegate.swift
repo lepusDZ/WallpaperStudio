@@ -234,7 +234,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: - Thumbnails
 
     private func generateMissingThumbnails() async {
-        for wallpaper in wallpaperLibrary.wallpapers where wallpaper.package == nil {
+        for wallpaper in wallpaperLibrary.wallpapers where wallpaper.type == .video && wallpaper.package == nil {
             guard !Task.isCancelled else { return }
             guard let thumbnailURL = try? wallpaperStorage.writableThumbnailURL(for: wallpaper.id) else { continue }
 
@@ -346,7 +346,7 @@ extension AppDelegate {
     }
 
     func duplicateWallpaper(_ item: Wallpaper) {
-        guard item.package == nil else { return }
+        guard item.type == .video, item.package == nil else { return }
         performTransfer {
             let source = try self.wallpaperStorage.assetURL(for: item)
             _ = try await self.wallpaperLibrary.importMovie(from: source, in: self.wallpaperStorage, duplicating: item)

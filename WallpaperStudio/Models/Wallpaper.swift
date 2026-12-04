@@ -2,8 +2,9 @@ import Foundation
 
 enum WallpaperType: String, Codable, Hashable, Sendable {
     case video
+    case aurora
 
-    var displayName: String { rawValue.capitalized }
+    var displayName: String { self == .aurora ? "Animated gradient" : "Video" }
 }
 
 struct Wallpaper: Identifiable, Codable, Hashable, Sendable {

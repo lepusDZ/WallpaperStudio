@@ -2,7 +2,7 @@ import SwiftUI
 
 struct WallpaperLibraryCell: View {
     let wallpaper: Wallpaper
-    let thumbnailURL: URL
+    let thumbnailURL: URL?
     let selected: Bool
     let applied: Bool
     let select: () -> Void

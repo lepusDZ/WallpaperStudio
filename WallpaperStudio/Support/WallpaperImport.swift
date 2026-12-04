@@ -133,7 +133,7 @@ extension WallpaperLibrary {
             catch { Logger.storage.warning("Thumbnail generation failed: \(error.localizedDescription)") }
             try Task.checkCancellation()
             if let original {
-                guard let current = wallpaper(withID: original.id), current.package == nil,
+                guard let current = wallpaper(withID: original.id), current.type == .video, current.package == nil,
                       current.hasSameMedia(as: original) else { throw WallpaperImportError.unavailable }
                 item.title = duplicateTitle(for: current.title)
                 item.scalingMode = current.scalingMode

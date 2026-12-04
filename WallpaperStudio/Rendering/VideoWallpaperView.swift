@@ -6,6 +6,7 @@ import OSLog
 final class VideoWallpaperView: NSView {
 
     private let renderer: VideoWallpaperRenderer
+    private var wantsPlayback = false
 
     var onFailure: ((String) -> Void)? {
         get { renderer.onFailure }
@@ -109,5 +110,22 @@ final class VideoWallpaperView: NSView {
     private func applyScalingMode() {
         renderer.playerLayer.videoGravity =
             scalingMode.avVideoGravity
+    }
+}
+
+extension VideoWallpaperView: WallpaperRenderer {
+    var view: NSView { self }
+
+    func apply(_ policy: PerformancePolicy) {
+        // AVPlayerLayer follows the movie's presentation timestamps. Never
+        // resample it through a display link or restart it on a rate-only change.
+        let playing = policy != .paused
+        guard wantsPlayback != playing else { return }
+        wantsPlayback = playing
+        if playing { resume() } else { pause() }
+    }
+
+    func setScalingMode(_ mode: WallpaperScalingMode) {
+        scalingMode = mode
     }
 }
