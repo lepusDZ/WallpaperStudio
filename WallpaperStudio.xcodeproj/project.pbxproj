@@ -10,9 +10,9 @@
 		9C4D565F3061D1F50050AC87 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C4D565D3061D1F50050AC87 /* AppDelegate.swift */; };
 		9C4D56603061D1F50050AC87 /* WallpaperStudioApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C4D565E3061D1F50050AC87 /* WallpaperStudioApp.swift */; };
 		A10000000000000000000003 /* WallpaperStudioTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000003 /* WallpaperStudioTests.swift */; };
-		A10000000000000000000007 /* RendererTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000007 /* RendererTests.swift */; };
 		A10000000000000000000006 /* loop-fixture.mp4 in Resources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000006 /* loop-fixture.mp4 */; };
-		EE0000000000000000000001 /* TidalLines in Resources */ = {isa = PBXBuildFile; fileRef = EE0000000000000000000002; };
+		A10000000000000000000007 /* RendererTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000007 /* RendererTests.swift */; };
+		EE0000000000000000000001 /* TidalLines.wallpaperstudio in Resources */ = {isa = PBXBuildFile; fileRef = EE0000000000000000000002 /* TidalLines.wallpaperstudio */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -29,11 +29,11 @@
 		9C4D565D3061D1F50050AC87 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		9C4D565E3061D1F50050AC87 /* WallpaperStudioApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WallpaperStudioApp.swift; sourceTree = "<group>"; };
 		A20000000000000000000003 /* WallpaperStudioTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WallpaperStudioTests.swift; sourceTree = "<group>"; };
-		A20000000000000000000007 /* RendererTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RendererTests.swift; sourceTree = "<group>"; };
 		A20000000000000000000004 /* WallpaperStudio.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = WallpaperStudio.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A20000000000000000000005 /* WallpaperStudioTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = WallpaperStudioTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		A20000000000000000000006 /* loop-fixture.mp4 */ = {isa = PBXFileReference; lastKnownFileType = file; path = "loop-fixture.mp4"; sourceTree = "<group>"; };
-		EE0000000000000000000002 /* TidalLines */ = {isa = PBXFileReference; explicitFileType = folder; path = TidalLines.wallpaperstudio; sourceTree = "<group>"; };
+		A20000000000000000000007 /* RendererTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RendererTests.swift; sourceTree = "<group>"; };
+		EE0000000000000000000002 /* TidalLines.wallpaperstudio */ = {isa = PBXFileReference; explicitFileType = folder; path = TidalLines.wallpaperstudio; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -75,7 +75,7 @@
 		A50000000000000000000002 /* WallpaperStudio */ = {
 			isa = PBXGroup;
 			children = (
-				EE0000000000000000000002 /* TidalLines */,
+				EE0000000000000000000002 /* TidalLines.wallpaperstudio */,
 				9C4D567F3061D2D90050AC87 /* Models */,
 				9C9535ED305879500044004E /* Platform */,
 				9C4D5641305F81420050AC87 /* Engine */,
@@ -196,7 +196,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				EE0000000000000000000001 /* TidalLines in Resources */,
+				EE0000000000000000000001 /* TidalLines.wallpaperstudio in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

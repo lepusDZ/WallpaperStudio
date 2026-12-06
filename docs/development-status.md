@@ -1,5 +1,16 @@
 # Wallpaper Studio development handoff
 
+## December 6, 2026 · Work 03, pending Mac acceptance
+
+Baseline is the main-3 archive plus the Work 02 patch and WebKit callback correction. The user reported a pass for that baseline. The reconstructed Git tree is `1607896698ab522be31b53f00fcdc80f5ddd74e5`. The archive supplies no upstream commit SHA.
+
+- Schema 5 preserves legacy media IDs, assignments and settings. It adds collections, named layout snapshots, one previous layout, optional per-display settings and measured media dimensions. Profile snapshots include offline displays. Applying a complete profile clears connected displays absent from that snapshot.
+- Gallery adds recent and collection views, starters, measured filters, grid size, batch editing and guarded metadata undo. Deletion requires confirmation and commits index changes before managed cleanup. Retry retains unsuccessful import URLs for the current summary. Size reporting counts logical regular-file bytes. Duplicate detection compares SHA-256 for same-size managed image/movie payloads. Loose-media repair validates a staged file before exclusive publication. Full-library backup and package recovery use a Finder copy with the app closed.
+- Displays adds arrangement, atomic clone/profile changes, scaling, video zoom, restore and clear. Synchronous preparation and index-write failures keep the prior layout. Later decoder or playback failures use existing display errors and explicit Restore Previous Layout. Playback clocks are independent. Desktop clearing removes owned windows.
+- Span is gated to Debug with the scheme environment variable `WALLPAPER_STUDIO_SPAN=1`. Only complete non-mirrored arrangements within the render-size budget receive shared viewports. Disconnected and unsupported arrangements fall back to independent windows. Web spanning stays disabled.
+- Linux checks cover Git whitespace, patch application on a separate corrected archive, and a tree-sitter Swift comparison against that baseline. Swift, Xcode, the macOS SDK and Metal compilation were unavailable. New Swift Testing cases cover 1,000 entries, migration and batch failure, profile cleanup, mixed-scale geometry, duplicate bytes and a persistence-error path. They await execution on macOS.
+- Next: build and test the patch on Apple silicon. On a disposable library, exercise repair, backup/restore, retry and profile switching. Test one through three displays, mixed DPI/refresh, negative origins, portrait, mirroring, sleep, disconnect, clamshell, Spaces/Stage Manager and Finder clicks. Check keyboard-only use, VoiceOver, resizing, light/dark appearance and gallery responsiveness. Validate span seams and GPU/memory with Instruments before enabling it in release. Work 04 follows this gate.
+
 ## Work 02 · Local web wallpapers
 
 Baseline: WallpaperStudio-main-3.zip, SHA-256 `3aea75bf834768791cb95a1d58d4066d6c186e47458e327ae16e5fc2907ae3eb`. The supplied archive includes the Work 01 videoAppearance rename. No upstream commit SHA or passing Mac test log was supplied.

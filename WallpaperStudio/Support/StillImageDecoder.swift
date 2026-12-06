@@ -19,6 +19,10 @@ actor StillImageDecoder {
         return try Self.decode(data, maxSide: maxSide, expectedExtension: url.pathExtension)
     }
 
+    func thumbnailJPEG(_ url: URL) throws -> Data {
+        try VideoThumbnailGenerator.encodeJPEG(decode(url, maxSide: 1280))
+    }
+
     static func decode(_ data: Data, maxSide: Int, expectedExtension: String) throws -> CGImage {
         try Task.checkCancellation()
         guard let expected = UTType(filenameExtension: expectedExtension),

@@ -26,6 +26,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         wallpaperLibrary = WallpaperLibrary(persistence: .init(metadataURL: storage.metadataURL))
         wallpaperEngine = WallpaperEngine(wallpaperStorage: storage)
         super.init()
+        wallpaperEngine.displayVideoCrop = { [weak library = wallpaperLibrary] id, display in
+            library?.assignments.first {
+                $0.wallpaperID == id && $0.displayIdentity.persistentID == display.rawValue
+            }?.videoCrop
+        }
+        wallpaperEngine.displayScalingOverride = { [weak library = wallpaperLibrary] id, display in
+            library?.assignments.first {
+                $0.wallpaperID == id && $0.displayIdentity.persistentID == display.rawValue
+            }?.scalingOverride
+        }
         wallpaperEngine.displayAuroraOverride = { [weak library = wallpaperLibrary] id, display in
             library?.assignments.first {
                 $0.wallpaperID == id && $0.displayIdentity.persistentID == display.rawValue
@@ -81,6 +91,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if let transfer = try? packageTransfer() {
                 await wallpaperLibrary.loadMissingCredits(using: transfer)
             }
+            await indexMedia()
             await generateMissingThumbnails()
         }
 
@@ -151,6 +162,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             try wallpaperLibrary.assign(wallpaperID: id, to: display)
             guard wallpaperEngine.assignWallpaper(wallpaper, to: displayID) else { return }
             if wallpaperEngine.state == .stopped { _ = wallpaperEngine.start() }
+            refreshViewports()
             guard wallpaperEngine.hasSession(for: displayID, wallpaperID: id) else { return }
             do { try wallpaperLibrary.recordApplication(id) }
             catch { Logger.storage.error("Could not save recent wallpapers: \(error.localizedDescription)") }
@@ -160,19 +172,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func removeWallpaper(_ id: UUID) {
+        removeWallpapers([id])
+    }
+
+    func removeWallpapers(_ ids: Set<UUID>) {
         do {
-            let removed = try wallpaperLibrary.remove(wallpaperID: id)
-            for (display, item) in wallpaperEngine.wallpaperAssignments where item.id == id {
+            let removed = try wallpaperLibrary.remove(ids)
+            for (display, item) in wallpaperEngine.wallpaperAssignments where ids.contains(item.id) {
                 wallpaperEngine.clearWallpaper(for: display)
             }
             if !wallpaperEngine.hasAnyWallpaperAssignment { wallpaperEngine.stop() }
-            do { try wallpaperLibrary.removeFiles(for: removed, in: wallpaperStorage) }
-            catch {
-                presentError(title: "Managed Files Retained",
-                             message: "The wallpaper was removed. Some managed files could not be deleted.")
+            refreshViewports()
+            var cleanupFailed = false
+            for item in removed {
+                do { try wallpaperLibrary.removeFiles(for: item, in: wallpaperStorage) }
+                catch { cleanupFailed = true }
+            }
+            if cleanupFailed {
+                presentError(title: "Managed Files Retained", message: "Some managed files could not be deleted.")
             }
         } catch {
-            presentError(title: "Could Not Remove Wallpaper", message: error.localizedDescription)
+            presentError(title: "Could Not Remove Wallpapers", message: error.localizedDescription)
         }
     }
 
@@ -183,6 +203,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             try wallpaperLibrary.clearAssignment(for: display)
             wallpaperEngine.clearWallpaper(for: displayID)
+            refreshViewports()
             if !wallpaperEngine.hasAnyWallpaperAssignment { wallpaperEngine.stop() }
         } catch {
             presentError(title: "Could Not Clear Wallpaper", message: error.localizedDescription)
@@ -211,6 +232,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             catch { Logger.storage.error("Could not refresh display identity: \(error.localizedDescription)") }
             wallpaperEngine.assignWallpaper(wallpaper, to: match.display.id, retryFailure: false)
         }
+        refreshViewports()
         if wallpaperEngine.state == .stopped, wallpaperEngine.hasAnyWallpaperAssignment {
             _ = wallpaperEngine.start()
         }
@@ -242,6 +264,68 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - Thumbnails
 
+    private func indexMedia() async {
+        var measured: [(Wallpaper, MediaFacts)] = []
+        for item in wallpaperLibrary.wallpapers where item.mediaFacts == nil && (item.type == .image || item.type == .video) {
+            guard !Task.isCancelled else { return }
+            if let facts = try? await MediaInspector.shared.facts(for: item, storage: wallpaperStorage) {
+                measured.append((item, facts))
+            }
+        }
+        var next = wallpaperLibrary.state
+        let indices = Dictionary(next.wallpapers.indices.map { (next.wallpapers[$0].id, $0) },
+                                 uniquingKeysWith: { first, _ in first })
+        for (item, facts) in measured {
+            guard let index = indices[item.id], next.wallpapers[index].hasSameMedia(as: item),
+                  next.wallpapers[index].package == item.package else { continue }
+            next.wallpapers[index].mediaFacts = facts
+        }
+        if next != wallpaperLibrary.state {
+            do { try wallpaperLibrary.commit(next) }
+            catch { Logger.storage.error("Could not save measured media dimensions: \(error.localizedDescription)") }
+        }
+    }
+
+    func repair(_ item: Wallpaper) {
+        guard item.package == nil, wallpaperLibrary.missingAssetIDs.contains(item.id) else { return }
+        let panel = NSOpenPanel()
+        panel.message = "Choose the original media to restore this wallpaper and its display assignments."
+        panel.resolvesAliases = false
+        guard panel.runModal() == .OK, let original = panel.url else { return }
+        performTransfer {
+            let target = try self.wallpaperStorage.assetURL(for: item)
+            guard target.pathExtension.lowercased() == original.pathExtension.lowercased() else {
+                throw WallpaperImportError.unsupported
+            }
+            let limit = item.type == .image ? Int64(StillImageDecoder.byteLimit) : WallpaperPackage.totalLimit
+            let staged = try await self.wallpaperStorage.importMedia(from: original, wallpaperID: UUID(), byteLimit: limit)
+            let url = self.wallpaperStorage.rootURL.appendingPathComponent(staged.relativePath)
+            let parent = try LocalDirectory.open(self.wallpaperStorage.libraryURL)
+            defer { try? parent.unlinkFile(url.lastPathComponent) }
+            if item.type == .image { _ = try await StillImageDecoder.shared.decode(url, maxSide: 256) }
+            else { try await VideoImportValidator().validate(url) }
+            try Task.checkCancellation()
+            guard self.wallpaperLibrary.wallpaper(withID: item.id) == item else { throw LibraryActionError.stale }
+            try parent.publish(url.lastPathComponent, as: target.lastPathComponent)
+            try? self.wallpaperStorage.removeThumbnail(for: item.id)
+            self.wallpaperLibrary.refreshMissingAssets(in: self.wallpaperStorage)
+            var next = self.wallpaperLibrary.state
+            if let index = next.wallpapers.firstIndex(where: { $0.id == item.id }) {
+                next.wallpapers[index].mediaFacts = nil
+                try self.wallpaperLibrary.commit(next)
+            }
+            for (display, assigned) in self.wallpaperEngine.wallpaperAssignments where assigned.id == item.id {
+                _ = self.wallpaperEngine.assignWallpaper(item, to: display)
+            }
+            await self.indexMedia()
+            await self.generateMissingThumbnails()
+        }
+    }
+
+    func revealBackupFolder() {
+        NSWorkspace.shared.activateFileViewerSelecting([wallpaperStorage.rootURL])
+    }
+
     private func generateMissingThumbnails() async {
         for wallpaper in wallpaperLibrary.wallpapers where wallpaper.type != .aurora && wallpaper.package == nil {
             guard !Task.isCancelled else { return }
@@ -252,9 +336,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             do {
                 let url = try wallpaperStorage.assetURL(for: wallpaper)
                 if wallpaper.type == .image {
-                    let image = try await StillImageDecoder.shared.decode(url, maxSide: 1280)
+                    let jpeg = try await StillImageDecoder.shared.thumbnailJPEG(url)
                     try Task.checkCancellation()
-                    try VideoThumbnailGenerator.encodeJPEG(image).write(to: thumbnailURL, options: .atomic)
+                    try jpeg.write(to: thumbnailURL, options: .atomic)
                 } else {
                     try await videoThumbnailGenerator.generate(from: url, to: thumbnailURL)
                 }
@@ -333,7 +417,7 @@ extension AppDelegate {
             return
         }
         performTransfer {
-            let report = try await WallpaperImport.run(urls, progress: { self.wallpaperLibrary.importProgress = $0 }) {
+            var report = try await WallpaperImport.run(urls, progress: { self.wallpaperLibrary.importProgress = $0 }) {
                 url, kind in
                 switch kind {
                 case .image:
@@ -347,7 +431,15 @@ extension AppDelegate {
                     )
                 }
             }
+            await self.indexMedia()
             if report.needsSummary {
+                report.retryURLs = report.rows.compactMap { row in
+                    guard urls.indices.contains(row.id) else { return nil }
+                    switch row.outcome {
+                    case .failed, .cancelled: return urls[row.id]
+                    default: return nil
+                    }
+                }
                 self.wallpaperLibrary.importReport = report
             }
         }
@@ -367,6 +459,7 @@ extension AppDelegate {
         performTransfer {
             let source = try self.wallpaperStorage.assetURL(for: item)
             _ = try await self.wallpaperLibrary.importMovie(from: source, in: self.wallpaperStorage, duplicating: item)
+            await self.indexMedia()
         }
     }
 
@@ -408,5 +501,106 @@ extension AppDelegate {
             catch is CancellationError { return }
             catch { presentError(title: "Wallpaper Transfer", message: error.localizedDescription) }
         }
+    }
+}
+
+enum DisplayLayoutCommand {
+    case clone(UUID), span(UUID), profile(UUID), restore, clearConnected
+    case scale(DisplayID, WallpaperScalingMode?), crop(DisplayID, Double?)
+}
+
+extension AppDelegate {
+    private func spanFrames(_ matches: [RestoredDisplayAssignment]) -> [DisplayID: CGRect] {
+        guard SpanGeometry.enabled else { return [:] }
+        let groups = Dictionary(grouping: matches.filter { $0.assignment.span != nil }, by: { $0.assignment.span })
+        var frames: [DisplayID: CGRect] = [:]
+        for (membership, group) in groups {
+            guard let membership, group.count == membership.count,
+                  Set(group.map { $0.assignment.wallpaperID }).count == 1,
+                  let id = group.first?.assignment.wallpaperID,
+                  let item = wallpaperLibrary.wallpaper(withID: id), item.type != .web,
+                  let canvas = SpanGeometry.viewports(group.map(\.display)) else { continue }
+            frames.merge(canvas) { _, next in next }
+        }
+        return frames
+    }
+
+    private func refreshViewports() {
+        wallpaperEngine.setViewports(spanFrames(DisplayReconnectMatcher.match(
+            assignments: wallpaperLibrary.assignments, currentDisplays: wallpaperEngine.displays)))
+    }
+
+    func cloneOnConnectedDisplays(_ id: UUID) {
+        do { try changeLayout(.clone(id)) }
+        catch { presentError(title: "Could Not Apply Layout", message: error.localizedDescription) }
+    }
+
+    func changeLayout(_ command: DisplayLayoutCommand) throws {
+        let displays = wallpaperEngine.displays
+        var next = wallpaperLibrary.state
+        let previous = next.assignments
+        let currentMatches = DisplayReconnectMatcher.match(assignments: previous, currentDisplays: displays)
+        let connected = Set(displays.map { $0.id.rawValue } + currentMatches.map { $0.assignment.displayIdentity.persistentID })
+        switch command {
+        case .clearConnected:
+            next.assignments.removeAll { connected.contains($0.displayIdentity.persistentID) }
+        case .profile(let id):
+            guard let profile = next.displayProfiles.first(where: { $0.id == id }) else { throw LibraryActionError.selection }
+            next.assignments = profile.assignments
+        case .restore:
+            guard let saved = next.previousLayout else { throw LibraryActionError.unavailable }
+            next.assignments = saved
+        case let .crop(display, crop):
+            guard let index = next.assignments.firstIndex(where: { $0.displayIdentity.persistentID == display.rawValue }),
+                  next.assignments[index].span == nil, crop.map({ (1...3).contains($0) }) ?? true else {
+                throw LibraryActionError.selection
+            }
+            next.assignments[index].videoCrop = crop
+        case let .scale(display, mode):
+            guard let index = next.assignments.firstIndex(where: { $0.displayIdentity.persistentID == display.rawValue }) else {
+                throw LibraryActionError.selection
+            }
+            guard next.assignments[index].span == nil else { throw LibraryActionError.layout }
+            next.assignments[index].scalingOverride = mode
+        case .clone(let id), .span(let id):
+            guard let item = wallpaperLibrary.wallpaper(withID: id), !displays.isEmpty else { throw LibraryActionError.unavailable }
+            var span: SpanMembership?
+            if case .span = command {
+                guard SpanGeometry.enabled, item.type != .web, SpanGeometry.viewports(displays) != nil else { throw LibraryActionError.layout }
+                span = .init(id: UUID(), count: displays.count)
+            }
+            next.assignments.removeAll { connected.contains($0.displayIdentity.persistentID) }
+            next.recentlyApplied.removeAll { $0 == id }
+            next.recentlyApplied.insert(id, at: 0)
+            next.recentlyApplied = Array(next.recentlyApplied.prefix(WallpaperLibraryState.quickLimit))
+            next.assignments += displays.map { display in
+                var assignment = WallpaperDisplayAssignment(displayIdentity: .init(display: display), wallpaperID: id)
+                assignment.span = span
+                return assignment
+            }
+        }
+        guard next.assignments != previous else { return }
+        next.previousLayout = previous
+        let matches = DisplayReconnectMatcher.match(assignments: next.assignments, currentDisplays: displays)
+        // Normalize only unambiguously matched live displays. Offline identities stay in the snapshot.
+        for match in matches {
+            if let index = next.assignments.firstIndex(of: match.assignment) {
+                next.assignments[index].displayIdentity = DisplayIdentity(display: match.display)
+            }
+        }
+        var items: [DisplayID: Wallpaper] = [:]
+        for match in matches {
+            guard var item = wallpaperLibrary.wallpaper(withID: match.assignment.wallpaperID),
+                  !wallpaperLibrary.missingAssetIDs.contains(item.id) else { throw LibraryActionError.unavailable }
+            if let mode = match.assignment.scalingOverride { item.scalingMode = mode }
+            if let crop = match.assignment.videoCrop, item.type == .video {
+                var appearance = item.videoAppearance
+                appearance.zoom = crop
+                item.videoOverride = appearance
+            }
+            if let properties = match.assignment.auroraOverride { item.auroraOverride = properties }
+            items[match.display.id] = item
+        }
+        try wallpaperEngine.applyLayout(items, viewports: spanFrames(matches)) { try wallpaperLibrary.commit(next) }
     }
 }

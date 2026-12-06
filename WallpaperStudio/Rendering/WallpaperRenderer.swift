@@ -96,6 +96,16 @@ class WallpaperSurface: NSView {
         renderer?.setScalingMode(mode)
     }
 
+    func setViewport(_ canvas: CGRect?) {
+        guard let content = renderer?.view, role == .desktop else { return }
+        if let aurora = renderer as? AuroraRenderer {
+            aurora.setViewport(canvas, bounds: bounds)
+            return
+        }
+        content.autoresizingMask = canvas == nil ? [.width, .height] : []
+        content.frame = canvas ?? bounds
+    }
+
     func setWebProperties(_ properties: WebProperties) {
         (renderer as? WebWallpaperRenderer)?.setProperties(properties)
     }

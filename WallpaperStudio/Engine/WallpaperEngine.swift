@@ -96,6 +96,12 @@ final class WallpaperEngine: ObservableObject {
         guard displays.contains(where: { $0.id == displayID }) else { return false }
 
         var wallpaper = wallpaper
+        if wallpaper.type == .video, let crop = displayVideoCrop?(wallpaper.id, displayID) {
+            var appearance = wallpaper.videoAppearance
+            appearance.zoom = crop
+            wallpaper.videoOverride = appearance
+        }
+        if let mode = displayScalingOverride?(wallpaper.id, displayID) { wallpaper.scalingMode = mode }
         if wallpaper.type == .aurora, let override = displayAuroraOverride?(wallpaper.id, displayID) {
             wallpaper.auroraOverride = override
         }
@@ -142,6 +148,15 @@ final class WallpaperEngine: ObservableObject {
 
     func hasSession(for display: DisplayID, wallpaperID: UUID) -> Bool {
         wallpaperAssignments[display]?.id == wallpaperID && displaySessions[display] != nil && playbackErrors[display] == nil
+    }
+
+    private var viewports: [DisplayID: CGRect] = [:]
+    var displayVideoCrop: ((UUID, DisplayID) -> Double?)?
+    var displayScalingOverride: ((UUID, DisplayID) -> WallpaperScalingMode?)?
+
+    func setViewports(_ frames: [DisplayID: CGRect]) {
+        viewports = frames
+        for (display, session) in displaySessions { session.setViewport(frames[display]) }
     }
 
     var displayAuroraOverride: ((UUID, DisplayID) -> AuroraSettings?)?
@@ -494,6 +509,50 @@ final class WallpaperEngine: ObservableObject {
         )
     }
 
+    private func preparedSession(_ wallpaper: Wallpaper, for display: DisplayDescriptor) throws -> WallpaperDisplaySession {
+        guard let screen = displayManager.screen(for: display.id) else { throw LibraryActionError.unavailable }
+        let source = try WallpaperSource(wallpaper, assetURL: wallpaperStorage.assetURL(for:))
+        let session = try WallpaperDisplaySession(
+            display: display, screen: screen, source: source, scalingMode: wallpaper.scalingMode
+        )
+        session.onFailure = { [weak self, weak session] message in
+            guard let self, let session, self.displaySessions[display.id] === session else { return }
+            self.recordFailure(message, display: display, keepFallback: source == .bundledWebDemo)
+        }
+        if wallpaper.type == .web { session.setWebProperties(wallpaper.webProperties) }
+        if wallpaper.type == .video { session.setVideoAppearance(wallpaper.videoAppearance) }
+        if wallpaper.type == .aurora { session.setAuroraSettings(wallpaper.auroraSettings) }
+        return session
+    }
+
+    /// Prepare windows offscreen. A constructor or persistence failure leaves the visible layout intact.
+    func applyLayout(_ items: [DisplayID: Wallpaper], viewports frames: [DisplayID: CGRect],
+                     persist: () throws -> Void) throws {
+        var prepared: [DisplayID: WallpaperDisplaySession] = [:]
+        do {
+            for (id, item) in items where wallpaperAssignments[id] != item || !hasSession(for: id, wallpaperID: item.id) {
+                guard let display = displays.first(where: { $0.id == id }) else { throw LibraryActionError.unavailable }
+                prepared[id] = try preparedSession(item, for: display)
+            }
+            try persist()
+        } catch {
+            for session in prepared.values { session.stop() }
+            throw error
+        }
+        for id in Array(wallpaperAssignments.keys) where items[id] == nil { clearWallpaper(for: id) }
+        wallpaperAssignments = items
+        if state == .stopped && !items.isEmpty { state = .running }
+        for (id, session) in prepared {
+            displaySessions.updateValue(session, forKey: id)?.stop()
+            playbackErrors[id] = nil
+            session.setViewport(frames[id])
+            session.show()
+            session.apply(policy(for: id, enabled: state == .running))
+        }
+        setViewports(frames)
+        if items.isEmpty { stop() }
+    }
+
     private func createSession(
         for display: DisplayDescriptor,
         globalPlaybackEnabled: Bool
@@ -501,20 +560,10 @@ final class WallpaperEngine: ObservableObject {
         guard let wallpaper = wallpaperAssignments[display.id] else { return }
 
         do {
-            guard let screen = displayManager.screen(for: display.id) else { return }
-            let source = try WallpaperSource(wallpaper, assetURL: wallpaperStorage.assetURL(for:))
-            let session = try WallpaperDisplaySession(
-                display: display, screen: screen, source: source, scalingMode: wallpaper.scalingMode
-            )
+            let session = try preparedSession(wallpaper, for: display)
             displaySessions[display.id] = session
             playbackErrors[display.id] = nil
-            session.onFailure = { [weak self, weak session] message in
-                guard let self, let session, self.displaySessions[display.id] === session else { return }
-                self.recordFailure(message, display: display, keepFallback: source == .bundledWebDemo)
-            }
-            if wallpaper.type == .web { session.setWebProperties(wallpaper.webProperties) }
-            if wallpaper.type == .video { session.setVideoAppearance(wallpaper.videoAppearance) }
-            if wallpaper.type == .aurora { session.setAuroraSettings(wallpaper.auroraSettings) }
+            session.setViewport(viewports[display.id])
             session.show()
             session.apply(policy(for: display.id, enabled: globalPlaybackEnabled))
 

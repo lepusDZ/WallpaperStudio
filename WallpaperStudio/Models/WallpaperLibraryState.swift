@@ -38,6 +38,9 @@ struct DisplayIdentity: Codable, Equatable, Hashable, Sendable {
 
 struct WallpaperDisplayAssignment: Codable, Equatable, Hashable, Sendable {
     var displayIdentity: DisplayIdentity
+    var span: SpanMembership?
+    var videoCrop: Double?
+    var scalingOverride: WallpaperScalingMode?
     var auroraOverride: AuroraSettings?
     let wallpaperID: UUID
 
@@ -62,6 +65,9 @@ struct WallpaperDisplayAssignment: Codable, Equatable, Hashable, Sendable {
             forKey: .displayIdentity
         )
 
+        try container.encodeIfPresent(videoCrop, forKey: .videoCrop)
+        try container.encodeIfPresent(span, forKey: .span)
+        try container.encodeIfPresent(scalingOverride, forKey: .scalingOverride)
         try container.encodeIfPresent(auroraOverride, forKey: .auroraOverride)
         try container.encode(
             wallpaperID,
@@ -77,6 +83,10 @@ struct WallpaperDisplayAssignment: Codable, Equatable, Hashable, Sendable {
                 keyedBy: CodingKeys.self
             )
 
+        let crop = try container.decodeIfPresent(Double.self, forKey: .videoCrop)
+        videoCrop = crop.flatMap { (1...3).contains($0) ? $0 : nil }
+        span = try container.decodeIfPresent(SpanMembership.self, forKey: .span)
+        scalingOverride = try container.decodeIfPresent(WallpaperScalingMode.self, forKey: .scalingOverride)
         let settings = try container.decodeIfPresent(AuroraSettings.self, forKey: .auroraOverride)
         auroraOverride = settings?.isValid == true ? settings : nil
         wallpaperID = try container.decode(
@@ -108,18 +118,22 @@ struct WallpaperDisplayAssignment: Codable, Equatable, Hashable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case displayIdentity
         case displayID
+        case span, scalingOverride, videoCrop
         case auroraOverride
         case wallpaperID
     }
 }
 
 struct WallpaperLibraryState: Codable, Equatable, Sendable {
-    static let currentSchemaVersion = 4
+    static let currentSchemaVersion = 5
     static let quickLimit = 6
 
     var schemaVersion: Int
     var wallpapers: [Wallpaper]
     var assignments: [WallpaperDisplayAssignment]
+    var collections: [WallpaperCollection] = []
+    var displayProfiles: [DisplayProfile] = []
+    var previousLayout: [WallpaperDisplayAssignment]?
     var recentlyApplied: [UUID] = []
 
     init(
@@ -137,6 +151,9 @@ struct WallpaperLibraryState: Codable, Equatable, Sendable {
         schemaVersion = try values.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? Self.currentSchemaVersion
         wallpapers = try values.decodeIfPresent([Wallpaper].self, forKey: .wallpapers) ?? []
         assignments = try values.decodeIfPresent([WallpaperDisplayAssignment].self, forKey: .assignments) ?? []
+        collections = try values.decodeIfPresent([WallpaperCollection].self, forKey: .collections) ?? []
+        displayProfiles = try values.decodeIfPresent([DisplayProfile].self, forKey: .displayProfiles) ?? []
+        previousLayout = try values.decodeIfPresent([WallpaperDisplayAssignment].self, forKey: .previousLayout)
         let history = try values.decodeIfPresent([UUID].self, forKey: .recentlyApplied) ?? []
         recentlyApplied = Array(history.prefix(Self.quickLimit))
     }

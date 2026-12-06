@@ -23,6 +23,7 @@ struct DisplayDescriptor: Identifiable, Equatable {
     let modelID: UInt32
     let serialNumber: UInt32
 
+    let mirrored: Bool
     let isMain: Bool
     let isBuiltIn: Bool
 
@@ -42,6 +43,7 @@ struct DisplayDescriptor: Identifiable, Equatable {
         vendorID: UInt32 = 0,
         modelID: UInt32 = 0,
         serialNumber: UInt32 = 0,
+        mirrored: Bool = false,
         isMain: Bool = false,
         isBuiltIn: Bool = false
     ) {
@@ -69,6 +71,7 @@ struct DisplayDescriptor: Identifiable, Equatable {
         self.modelID = modelID
         self.serialNumber = serialNumber
 
+        self.mirrored = mirrored
         self.isMain = isMain
         self.isBuiltIn = isBuiltIn
     }
@@ -139,6 +142,7 @@ struct DisplayDescriptor: Identifiable, Equatable {
                 CGDisplaySerialNumber(
                     cgDisplayID
                 ),
+            mirrored: CGDisplayIsInMirrorSet(cgDisplayID) != 0,
             isMain:
                 CGDisplayIsMain(
                     cgDisplayID

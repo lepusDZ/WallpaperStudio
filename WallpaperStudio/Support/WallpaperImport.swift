@@ -33,6 +33,7 @@ struct ImportReport: Identifiable {
     }
 
     let id = UUID()
+    var retryURLs: [URL] = []
     let rows: [Row]
     var completed: Int { rows.filter { $0.outcome.succeeded }.count }
     var needsSummary: Bool { rows.count > 1 || rows.first?.outcome != .imported }
@@ -165,8 +166,7 @@ extension WallpaperLibrary {
             assetRelativePath: asset.relativePath, originalFilename: asset.originalFilename,
             originalFileExtension: asset.originalFileExtension, type: .image, createdAt: now, updatedAt: now)
         do {
-            let image = try await StillImageDecoder.shared.decode(storage.assetURL(for: item), maxSide: 1280)
-            let bytes = try VideoThumbnailGenerator.encodeJPEG(image)
+            let bytes = try await StillImageDecoder.shared.thumbnailJPEG(storage.assetURL(for: item))
             try Task.checkCancellation()
             try bytes.write(to: storage.writableThumbnailURL(for: id), options: .atomic)
         } catch {

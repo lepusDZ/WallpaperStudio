@@ -17,6 +17,11 @@ struct WallpaperStudioApp: App {
                 onExport: appDelegate.exportPackage,
                 onApply: appDelegate.applyWallpaper(_:to:),
                 onClear: appDelegate.clearWallpaper(for:),
+                onRepair: appDelegate.repair,
+                storage: appDelegate.wallpaperStorage,
+                onBackup: appDelegate.revealBackupFolder,
+                onLayout: appDelegate.changeLayout,
+                onRemoveMany: appDelegate.removeWallpapers,
                 onRemove: appDelegate.removeWallpaper,
                 onScalingModeChange: { appDelegate.setScalingMode($1, for: $0) },
                 thumbnailURL: appDelegate.wallpaperStorage.thumbnailURL(for:),
@@ -35,6 +40,7 @@ struct WallpaperStudioApp: App {
             MenuBarControlView(
                 engine: appDelegate.wallpaperEngine,
                 library: appDelegate.wallpaperLibrary,
+                onClone: appDelegate.cloneOnConnectedDisplays,
                 onApply: appDelegate.applyWallpaper(_:to:),
                 onClearWallpaper: appDelegate.clearWallpaper(for:),
                 thumbnailURL: appDelegate.wallpaperStorage.thumbnailURL(for:)

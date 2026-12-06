@@ -1,6 +1,6 @@
 import Foundation
 
-enum WallpaperType: String, Codable, Hashable, Sendable {
+enum WallpaperType: String, CaseIterable, Codable, Hashable, Sendable {
     case video
     case aurora
     case web
@@ -35,6 +35,7 @@ struct Wallpaper: Identifiable, Codable, Hashable, Sendable {
     var webDefaults: WebProperties?
     var webOverride: WebProperties?
     var webProperties: WebProperties { webOverride ?? webDefaults ?? .standard }
+    var mediaFacts: MediaFacts?
     var videoOverride: VideoAppearance?
     var videoAppearance: VideoAppearance { videoOverride ?? VideoAppearance() }
     var scenePackage: WallpaperPackage?
@@ -96,6 +97,8 @@ struct Wallpaper: Identifiable, Codable, Hashable, Sendable {
         webDefaults = defaults?.isValid == true ? defaults : nil
         let edits = try values.decodeIfPresent(WebProperties.self, forKey: .webOverride)
         webOverride = edits?.isValid == true ? edits : nil
+        let measured = try values.decodeIfPresent(MediaFacts.self, forKey: .mediaFacts)
+        mediaFacts = measured.flatMap { $0.width > 0 && $0.height > 0 && $0.bytes > 0 ? $0 : nil }
         let appearance = try values.decodeIfPresent(VideoAppearance.self, forKey: .videoOverride)
         videoOverride = appearance?.isValid == true ? appearance : nil
         scenePackage = try values.decodeIfPresent(WallpaperPackage.self, forKey: .scenePackage)
@@ -142,6 +145,14 @@ struct Wallpaper: Identifiable, Codable, Hashable, Sendable {
             self.tags = unique
             localEdits.insert(.tags)
         }
+    }
+
+    mutating func addLocalTag(_ input: String) throws {
+        let tag = try Self.cleaned(input, limit: 40)
+        guard !tags.contains(where: { $0.caseInsensitiveCompare(tag) == .orderedSame }) else { return }
+        guard tags.count < 16 else { throw WallpaperLibraryError.tooManyTags }
+        tags.append(tag)
+        if contentID != nil { localEdits.insert(.tags) }
     }
 
     private static func cleaned(_ value: String, limit: Int) throws -> String {

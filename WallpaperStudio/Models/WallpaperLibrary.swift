@@ -74,15 +74,19 @@ final class WallpaperLibrary: ObservableObject {
 
     @discardableResult
     func remove(wallpaperID: UUID) throws -> Wallpaper {
+        guard let first = try remove([wallpaperID]).first else { throw WallpaperLibraryError.wallpaperNotFound }
+        return first
+    }
+
+    func remove(_ ids: Set<UUID>) throws -> [Wallpaper] {
         var next = state
-        guard let index = next.wallpapers.firstIndex(where: { $0.id == wallpaperID }) else {
-            throw WallpaperLibraryError.wallpaperNotFound
-        }
-        let removed = next.wallpapers.remove(at: index)
-        next.assignments.removeAll { $0.wallpaperID == wallpaperID }
-        next.recentlyApplied.removeAll { $0 == wallpaperID }
+        let removed = next.wallpapers.filter { ids.contains($0.id) }
+        guard !ids.isEmpty, removed.count == ids.count else { throw WallpaperLibraryError.wallpaperNotFound }
+        next.wallpapers.removeAll { ids.contains($0.id) }
+        next.assignments.removeAll { ids.contains($0.wallpaperID) }
+        next.forget(ids)
         try commit(next)
-        missingAssetIDs.remove(wallpaperID)
+        missingAssetIDs.subtract(ids)
         return removed
     }
 
@@ -99,7 +103,7 @@ final class WallpaperLibrary: ObservableObject {
     func assign(wallpaperID: UUID, to display: DisplayDescriptor) throws {
         guard wallpaper(withID: wallpaperID) != nil else { throw WallpaperLibraryError.wallpaperNotFound }
         if assignments.contains(where: {
-            $0.wallpaperID == wallpaperID && $0.displayIdentity == DisplayIdentity(display: display)
+            $0.wallpaperID == wallpaperID && $0.span == nil && $0.displayIdentity == DisplayIdentity(display: display)
         }) { return }
         var next = state
         next.assignments.removeAll { $0.displayIdentity.persistentID == display.id.rawValue }
@@ -188,7 +192,7 @@ final class WallpaperLibrary: ObservableObject {
         return next.wallpapers[index]
     }
 
-    private func commit(_ next: WallpaperLibraryState) throws {
+    func commit(_ next: WallpaperLibraryState) throws {
         guard next != state else { return }
         try persistence.save(next)
         state = next

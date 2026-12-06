@@ -21,12 +21,14 @@ struct AuroraUniforms {
     float4 frame;
     float4 firstColor;
     float4 secondColor;
+    float4 viewport;
 };
 
 fragment half4 auroraFragment(AuroraVertex in [[stage_in]], constant AuroraUniforms &settings [[buffer(0)]]) {
     float4 frame = settings.frame;
-    float2 uv = in.position.xy / frame.xy;
-    float2 p = (in.position.xy - 0.5f * frame.xy) / frame.y;
+    float2 uv = settings.viewport.xy + settings.viewport.zw * in.position.xy / frame.xy;
+    float2 canvas = frame.xy / settings.viewport.zw;
+    float2 p = (uv - 0.5f) * float2(canvas.x / canvas.y, 1.0f);
     float phase = frame.z;
     float wave = 0.18f * sin(2.7f * p.x + phase) + 0.09f * sin(4.2f * p.x - 2.0f * phase);
     float d = p.y - wave + 0.06f;

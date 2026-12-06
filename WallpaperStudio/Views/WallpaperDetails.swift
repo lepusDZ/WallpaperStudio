@@ -114,6 +114,7 @@ private struct MovieInfo: Sendable {
 struct ImportSummary: View {
     @Environment(\.dismiss) private var dismiss
     let report: ImportReport
+    let retry: ([URL]) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -127,6 +128,9 @@ struct ImportSummary: View {
             .frame(height: min(320, CGFloat(report.rows.count) * 55 + 44))
             HStack {
                 Spacer()
+                if !report.retryURLs.isEmpty {
+                    Button("Retry Unfinished") { dismiss(); retry(report.retryURLs) }
+                }
                 Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
             }
         }

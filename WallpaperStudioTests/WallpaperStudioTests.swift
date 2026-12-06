@@ -2435,3 +2435,117 @@ extension WallpaperStudioTests {
         }
     }
 }
+
+extension WallpaperStudioTests {
+    @Test func work03GalleryFiltersOneThousandEntries() throws {
+        let date = Date(timeIntervalSince1970: 0)
+        let entries = (0..<1000).map { index in
+            var item = Wallpaper(id: UUID(), title: "Scene \(index)", assetRelativePath: "",
+                                 originalFilename: "", originalFileExtension: "", type: .image,
+                                 createdAt: date, updatedAt: date)
+            item.isFavorite = index.isMultiple(of: 2)
+            item.mediaFacts = index.isMultiple(of: 3) ? .init(width: 3840, height: 2160, bytes: 100) : nil
+            return item
+        }
+        var state = WallpaperLibraryState(wallpapers: entries)
+        state.recentlyApplied = [entries[6].id, entries[0].id]
+        let group = WallpaperCollection(id: UUID(), name: "Desk", members: Set(state.recentlyApplied))
+        state.collections = [group]
+        func result(_ section: LibrarySection) -> [UUID] {
+            state.items(in: section, query: "Scene", type: .image, aspect: .landscape,
+                        minimumLongEdge: 3840, sortByName: false).map(\.id)
+        }
+        #expect(result(.favorites).count == 167)
+        #expect(result(.recent) == state.recentlyApplied)
+        #expect(Set(result(.collection(group.id))) == group.members)
+        #expect(result(.all) == result(.all).sorted { $0.uuidString < $1.uuidString })
+        #expect(result(.starters).isEmpty)
+    }
+
+    @Test func work03SpanUsesDesktopCoordinates() throws {
+        let left = makeDisplay(id: "left", name: "Portrait", x: -900, y: -180, width: 900,
+                               height: 1600, backingScaleFactor: 1)
+        let right = makeDisplay(id: "right", name: "Main", x: 0, width: 1440, height: 900)
+        let upper = makeDisplay(id: "upper", name: "Upper", x: 0, y: 900, width: 1200, height: 800)
+        let map = try #require(SpanGeometry.viewports([right, upper, left]))
+        #expect(map[left.id] == CGRect(x: 0, y: 0, width: 2340, height: 1880))
+        #expect(map[right.id] == CGRect(x: -900, y: -180, width: 2340, height: 1880))
+        #expect(SpanGeometry.viewports([right]) == nil)
+        #expect(SpanGeometry.viewports([right, right]) == nil)
+        let mirror = DisplayDescriptor(id: left.id, name: "Mirror", logicalFrame: left.logicalFrame, mirrored: true)
+        #expect(SpanGeometry.viewports([right, mirror]) == nil)
+        #expect(SpanGeometry.viewports([right, makeDisplay(id: "overlap", name: "Overlap", x: 20)]) == nil)
+    }
+
+    @MainActor @Test func work03LegacyProfileAndBatchTransactions() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let index = folder.appendingPathComponent("Library.json")
+        let persistence = WallpaperLibraryPersistence(metadataURL: index)
+        let library = WallpaperLibrary(persistence: persistence)
+        let first = try library.addAurora()
+        let second = try library.addAurora()
+        let display = makeDisplay(id: "desk", name: "Desk", x: 0)
+        try library.assign(wallpaperID: first.id, to: display)
+        var object = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: index)) as? [String: Any])
+        object["schemaVersion"] = 4
+        object.removeValue(forKey: "collections")
+        object.removeValue(forKey: "displayProfiles")
+        try JSONSerialization.data(withJSONObject: object).write(to: index)
+        library.load()
+        #expect(library.assignments.first?.wallpaperID == first.id)
+        #expect(library.assignments.first?.span == nil)
+        #expect(library.wallpapers.count == 2)
+        let ids: Set<UUID> = [first.id, second.id]
+        let group = try library.createCollection("Work", members: ids)
+        try library.saveProfile("Desk")
+        let profile = try #require(library.state.displayProfiles.first)
+        try library.saveProfile("Office", renaming: profile.id)
+        try library.batchEdit(ids, edit: .favorite(true))
+        let before = library.state
+        #expect(throws: (any Error).self) { try library.batchEdit(ids, edit: .tag("")) }
+        #expect(library.state == before)
+        _ = try library.remove([first.id])
+        library.load()
+        #expect(library.state.displayProfiles.first?.assignments.isEmpty == true)
+        #expect(library.state.collections.first(where: { $0.id == group })?.members == [second.id])
+    }
+}
+
+extension WallpaperStudioTests {
+    @Test func work03StorageFindsIdenticalBytesAcrossNames() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let storage = WallpaperStorage(rootURL: root)
+        try storage.prepareDirectories()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var items: [Wallpaper] = []
+        for (i, bytes) in [Data([1, 2]), Data([1, 2]), Data([2, 1])].enumerated() {
+            let filename = "sample\(i).mov"
+            try bytes.write(to: storage.libraryURL.appendingPathComponent(filename))
+            items.append(Wallpaper(id: UUID(), title: filename, assetRelativePath: "Library/\(filename)",
+                                   originalFilename: filename, originalFileExtension: "mov",
+                                   createdAt: Date(), updatedAt: Date()))
+        }
+        let report = try await MediaInspector.shared.inspect(items, storage: storage)
+        #expect(report.bytes == 6)
+        #expect(report.unreadable == 0)
+        #expect(report.duplicateGroups.count == 1)
+        #expect(Set(report.duplicateGroups[0].map(\.id)) == Set(items.prefix(2).map(\.id)))
+    }
+
+    @MainActor @Test func work03LayoutFailureKeepsPersistenceAndEngineState() throws {
+        let engine = WallpaperEngine(wallpaperStorage: WallpaperStorage())
+        let before = engine.state
+        var attempts = 0
+        #expect(throws: LibraryActionError.self) {
+            try engine.applyLayout([:], viewports: [:]) {
+                attempts += 1
+                throw LibraryActionError.stale
+            }
+        }
+        #expect(attempts == 1)
+        #expect(engine.state == before)
+        #expect(engine.wallpaperAssignments.isEmpty)
+    }
+}

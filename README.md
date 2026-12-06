@@ -6,7 +6,7 @@ Requires an Apple silicon Mac running macOS 26 or later. Open `WallpaperStudio.x
 
 ## Set a wallpaper
 
-Drag a local image, video or a [`.wallpaperstudio` folder](docs/package-v1.md) into the library. You can also use **Import Media…** or **Import Package…**. Select a wallpaper to preview it, then click **Set Wallpaper**. If you have multiple displays, choose a destination or **All Displays**.
+Drag a local image, video or a [`.wallpaperstudio` folder](docs/package-v1.md) into the library. You can also use **Import Media…** or **Import Package…**. Select a wallpaper to preview it, then click **Set Wallpaper**. If you have multiple displays, choose a destination or **Clone on All Displays**.
 
 Choose **Add Aurora** in the empty library or **Add Aurora Variant** in the **+** menu. Open the preview to try colors, speed and intensity. **Save Appearance** updates the library variant and its assigned displays. An assigned display can keep a separate appearance. Each variant can be renamed and exported. See the [scene format and media limits](docs/native-content.md).
 
@@ -16,10 +16,13 @@ Choose **Add Tidal Lines** to install the bundled canvas wallpaper. Its inspecto
 
 ## Organize your library
 
+- Use the library picker for Recent, Favorites, collections and bundled starters. **View** contains type, measured aspect and resolution filters, grid size, and storage inspection. Select Multiple (Shift-Command-M) enables batch actions. Command-A selects visible results in this mode.
+- **Displays** shows the physical arrangement. Save a named profile, apply it from **Layouts**, or restore the previous layout. Restoring the macOS desktop closes Wallpaper Studio’s windows on connected displays. Movie crop and image/movie scaling can be set independently for a display.
+- **View → Storage and Backup** checks managed file sizes and scans matching-size media for identical content. Missing loose media can be recovered through **Locate Original Media**. Back up the entire application support folder with the app closed.
 - Click the heart in the inspector to add a favorite. Search matches titles, filenames, authors, tags and package IDs.
 - Right-click a wallpaper to rename it. Reveal managed images and videos in Finder, or export any supported wallpaper as a package. **Duplicate** makes an independent copy of an individual video.
 - Package titles, authors and tags are editable locally. Video exports keep the publisher’s original metadata. Exporting an edited Aurora produces a separate local edition. A newer revision asks before updating and keeps your edits, favorites and display assignments.
-- Import up to 32 items at once. A repeated path is skipped within that batch. Cancel keeps completed imports. The summary lists each result.
+- Import up to 32 items at once. A repeated path is skipped within that batch. Cancel keeps completed imports. The summary lists each result and can retry failed or cancelled items.
 
 The app stores its copies in `~/Library/Application Support/WallpaperStudio/`. Removing a wallpaper clears its assignments and removes its managed copy. Your source files stay where you put them. See [package recovery](docs/package-v1.md#interrupted-transfers) if a transfer was interrupted.
 

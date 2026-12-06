@@ -100,7 +100,9 @@ final class AuroraRenderer: NSObject, WallpaperRenderer, MTKViewDelegate {
         var frame: SIMD4<Float>
         var firstColor: SIMD4<Float>
         var secondColor: SIMD4<Float>
+        var viewport: SIMD4<Float>
     }
+    private var viewport = SIMD4<Float>(0, 0, 1, 1)
     private let slots = DispatchSemaphore(value: 2)
     private var drawableSize: CGSize
     var view: NSView { canvas }
@@ -131,6 +133,16 @@ final class AuroraRenderer: NSObject, WallpaperRenderer, MTKViewDelegate {
         } else {
             canvas.isPaused = true
         }
+    }
+
+    func setViewport(_ canvas: CGRect?, bounds: CGRect) {
+        guard let canvas, canvas.width > 0, canvas.height > 0, bounds.width > 0, bounds.height > 0 else {
+            viewport = SIMD4(0, 0, 1, 1)
+            return
+        }
+        // AppKit's origin is bottom-left. Metal fragment positions start at the top.
+        viewport = SIMD4(Float(-canvas.minX / canvas.width), Float((canvas.maxY - bounds.height) / canvas.height),
+                         Float(bounds.width / canvas.width), Float(bounds.height / canvas.height))
     }
 
     func setSettings(_ next: AuroraSettings) {
@@ -180,7 +192,8 @@ final class AuroraRenderer: NSObject, WallpaperRenderer, MTKViewDelegate {
             frame: SIMD4(Float(drawable.texture.width), Float(drawable.texture.height),
                          clock.phase(at: CACurrentMediaTime()), Float(settings.intensity)),
             firstColor: SIMD4(Float(first.red), Float(first.green), Float(first.blue), 0),
-            secondColor: SIMD4(Float(second.red), Float(second.green), Float(second.blue), 0)
+            secondColor: SIMD4(Float(second.red), Float(second.green), Float(second.blue), 0),
+            viewport: viewport
         )
         encoder.setRenderPipelineState(resources.pipeline)
         encoder.setFragmentBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)

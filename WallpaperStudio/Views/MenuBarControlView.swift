@@ -4,6 +4,7 @@ import SwiftUI
 struct MenuBarControlView: View {
     @ObservedObject var engine: WallpaperEngine
     @ObservedObject var library: WallpaperLibrary
+    let onClone: (UUID) -> Void
     let onApply: (UUID, DisplayID) -> Void
     let onClearWallpaper: (DisplayID) -> Void
     let thumbnailURL: (Wallpaper) -> URL?
@@ -107,6 +108,11 @@ struct MenuBarControlView: View {
         let ids = destination?.destinations(in: connected) ?? []
         let applied = !ids.isEmpty && ids.allSatisfy { engine.wallpaperAssignments[$0]?.id == wallpaper.id }
         return Button {
+            if destination == .allDisplays {
+                guard Set(connected) == Set(presented) else { return }
+                onClone(wallpaper.id)
+                return
+            }
             destination?.apply(wallpaper.id, connected: connected, presented: presented, using: onApply)
         } label: {
             VStack(alignment: .leading, spacing: 5) {

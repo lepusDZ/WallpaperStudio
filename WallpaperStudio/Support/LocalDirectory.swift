@@ -1,3 +1,4 @@
+import CryptoKit
 import Darwin
 import Foundation
 
@@ -217,4 +218,32 @@ extension LocalDirectory {
 
 private extension POSIXError {
     static var current: POSIXError { POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+}
+
+extension LocalDirectory {
+    func digest(_ name: String) throws -> SHA256.Digest {
+        guard let before = try info(name), before.isSingleFile, before.st_size > 0,
+              before.st_size <= WallpaperPackage.totalLimit else { throw PackageTransferError.changed }
+        let descriptor = openat(fd, name, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW)
+        guard descriptor >= 0 else { throw PackageTransferError.changed }
+        let input = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        defer { try? input.close() }
+        var opened = stat()
+        guard fstat(descriptor, &opened) == 0, opened.isSingleFile, Identity(opened) == Identity(before),
+              opened.st_size == before.st_size else { throw PackageTransferError.changed }
+        var hasher = SHA256()
+        var remaining = opened.st_size
+        while remaining > 0 {
+            try Task.checkCancellation()
+            guard let chunk = try input.read(upToCount: min(Int(remaining), 1024 * 1024)), !chunk.isEmpty else {
+                throw PackageTransferError.changed
+            }
+            hasher.update(data: chunk)
+            remaining -= Int64(chunk.count)
+        }
+        guard let after = try info(name), after.isSingleFile, Identity(after) == Identity(opened),
+              after.st_size == opened.st_size, after.st_ctimespec.tv_sec == opened.st_ctimespec.tv_sec,
+              after.st_ctimespec.tv_nsec == opened.st_ctimespec.tv_nsec else { throw PackageTransferError.changed }
+        return hasher.finalize()
+    }
 }
