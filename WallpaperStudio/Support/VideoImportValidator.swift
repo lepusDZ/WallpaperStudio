@@ -74,6 +74,7 @@ struct VideoImportValidator: Sendable {
 enum VideoImportError: LocalizedError {
     case fileNotFound
     case fileNotReadable
+    case invalidAppearance
     case unsupportedVideo
     case noVideoTrack
     case couldNotReadMedia(String)
@@ -86,8 +87,11 @@ enum VideoImportError: LocalizedError {
         case .fileNotReadable:
             return "Wallpaper Studio cannot read the selected file."
 
+        case .invalidAppearance:
+            return "Choose a loop of at least 0.1 seconds within this video's duration, or reset playback settings."
+
         case .unsupportedVideo:
-            return "AVFoundation cannot play this video. Try an MP4 or MOV file."
+            return "AVFoundation cannot play this codec or container. Try an H.264 MP4 or a compatible MOV."
 
         case .noVideoTrack:
             return "The selected file does not contain a playable video track."

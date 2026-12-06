@@ -935,7 +935,7 @@ struct WallpaperStudioTests {
         let bytes = Data([1, 2, 3])
         try bytes.write(to: source)
         let wallpaperID = UUID()
-        let copy = try await storage.importVideo(from: source, wallpaperID: wallpaperID)
+        let copy = try await storage.importMedia(from: source, wallpaperID: wallpaperID)
         let wallpaper = fixture(id: wallpaperID, path: copy.relativePath)
         try library.finishImport(wallpaper, in: storage)
         try library.assign(wallpaperID: wallpaper.id, to: a)
@@ -983,7 +983,7 @@ struct WallpaperStudioTests {
         let source = storage.rootURL.appendingPathComponent("source.mov")
         try Data([1]).write(to: source)
         let id = UUID()
-        let copy = try await storage.importVideo(from: source, wallpaperID: id)
+        let copy = try await storage.importMedia(from: source, wallpaperID: id)
         let wallpaper = fixture(id: id, path: copy.relativePath)
         let thumb = try storage.writableThumbnailURL(for: id)
         try Data([2]).write(to: thumb)
@@ -1589,7 +1589,7 @@ extension WallpaperStudioTests {
     func packageSchemaIdentityAndVersionRules() throws {
         let cases: [(String, String, PackageError)] = [
             ("{", "!", .invalidManifest),
-            ("\"schemaVersion\": 1", "\"schemaVersion\": 2", .unsupportedSchema),
+            ("\"schemaVersion\": 1", "\"schemaVersion\": 3", .unsupportedSchema),
             ("\"revision\": 1", "\"revision\": 0", .invalidMetadata),
             ("org.example.lake", "org..lake", .invalidID),
             ("org.example.lake", "org.-lake", .invalidID),
@@ -1713,7 +1713,7 @@ extension WallpaperStudioTests {
 
 extension WallpaperStudioTests {
     private func withTransfer(
-        _ test: @MainActor (VideoPackageTransfer, WallpaperLibrary, URL, URL) async throws -> Void
+        _ test: @MainActor (WallpaperPackageTransfer, WallpaperLibrary, URL, URL) async throws -> Void
     ) async throws {
         let fm = FileManager.default
         let parent = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -1725,7 +1725,7 @@ extension WallpaperStudioTests {
         let output = parent.appendingPathComponent("Output", isDirectory: true)
         try fm.createDirectory(at: output, withIntermediateDirectories: false)
         let library = WallpaperLibrary(persistence: .init(metadataURL: storage.metadataURL))
-        try await test(VideoPackageTransfer(storage: storage, appVersion: "0.1.0"), library, source, output)
+        try await test(WallpaperPackageTransfer(storage: storage, appVersion: "0.1.0"), library, source, output)
     }
 
     @Test
@@ -2128,6 +2128,7 @@ extension WallpaperStudioTests {
             let report = try await WallpaperImport.run([remote, link, invalid, movie, movie, folder, package], progress: { _ in }) {
                 url, kind in
                 switch kind {
+                case .image: _ = try await library.importImage(from: url, in: transfer.storage)
                 case .movie: _ = try await library.importMovie(from: url, in: transfer.storage)
                 case .package:
                     _ = try await library.importPackage(from: url, using: transfer, approveUpdate: { _, _ in false })
@@ -2171,5 +2172,171 @@ extension WallpaperStudioTests {
             #expect(before != nil && after != nil)
             #expect(before?.width != after?.width)
         }
+    }
+}
+
+extension WallpaperStudioTests {
+    @Test
+    func sceneRevisionKeepsLocalIdentityDisplayOverridesAndUserEdits() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let storage = WallpaperStorage(rootURL: root.appendingPathComponent("managed"))
+        try storage.prepareDirectories()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = WallpaperLibrary(persistence: .init(metadataURL: storage.metadataURL))
+        let transfer = WallpaperPackageTransfer(storage: storage, appVersion: "0.1.0")
+        let original = try library.addAurora()
+        var local = original.auroraSettings
+        local.speed = 2
+        let edited = try library.updateAurora(local, for: original.id)
+        let package = try await transfer.export(edited, to: root)
+        let installed = try await library.importPackage(from: package, using: transfer, approveUpdate: { _, _ in false })
+        #expect(installed.id != original.id && installed.packageDefaults == local && installed.auroraOverride == nil)
+
+        let display = makeDisplay(id: "external", name: "Test", x: 100)
+        try library.assign(wallpaperID: installed.id, to: display)
+        _ = try library.toggleFavorite(installed.id)
+        _ = try library.edit(installed.id, title: "My night sky")
+        var override = local
+        override.intensity = 0.5
+        _ = try library.updateAurora(override, for: installed.id)
+        try library.updateAuroraOverride(.defaults, wallpaperID: installed.id, displayID: display.id)
+
+        let manifestURL = package.appendingPathComponent("manifest.json")
+        let second = makeDisplay(id: "built-in", name: "Internal", x: 0)
+        try library.assign(wallpaperID: original.id, to: second)
+        #expect(Set(library.assignments.map(\.wallpaperID)) == Set([original.id, installed.id]))
+        var json = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: manifestURL)) as? [String: Any])
+        json["revision"] = 2
+        json["title"] = "Publisher update"
+        json["aurora"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(AuroraSettings.defaults))
+        let updated = try JSONSerialization.data(withJSONObject: json)
+        try updated.write(to: manifestURL, options: .atomic)
+        let next = try await library.importPackage(from: package, using: transfer, approveUpdate: { _, _ in true })
+        #expect(next.id == installed.id && next.isFavorite && next.title == "My night sky")
+        #expect(next.packageDefaults == .defaults && next.auroraSettings == override)
+        library.load()
+        #expect(library.assignments.first?.auroraOverride == .defaults)
+        #expect(library.wallpaper(withID: original.id)?.auroraSettings == local)
+        let reset = try library.updateAurora(next.packageDefaults, for: next.id)
+        #expect(reset.auroraOverride == nil)
+        try library.updateAuroraOverride(nil, wallpaperID: reset.id, displayID: display.id)
+        #expect(library.assignments.first?.auroraOverride == nil)
+
+        json["revision"] = 3
+        try JSONSerialization.data(withJSONObject: json).write(to: manifestURL, options: .atomic)
+        await #expect(throws: PackageTransferError.changed) {
+            try await library.importPackage(from: package, using: transfer, approveUpdate: { _, _ in
+                // Simulate replacing the reviewed manifest before the second read.
+                do { try updated.write(to: manifestURL, options: .atomic) }
+                catch { Issue.record("Unable to replace test manifest") }
+                return true
+            })
+        }
+        #expect(library.wallpaper(withID: next.id)?.scenePackage?.revision == 2)
+        try Data([1]).write(to: package.appendingPathComponent("extra.bin"))
+        #expect(throws: PackageValidationError.self) { try WallpaperPackage.load(at: package, appVersion: "0.1.0") }
+    }
+
+    @Test
+    func singleImageImportOwnsACopyAndRollsBackFailedDecode() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let storage = WallpaperStorage(rootURL: root.appendingPathComponent("managed"))
+        try storage.prepareDirectories()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = WallpaperLibrary(persistence: .init(metadataURL: storage.metadataURL))
+        let url = root.appendingPathComponent("tiny.png")
+        // The same 2 × 2 grayscale fixture used by the schema-1 package tests.
+        let bytes = try #require(Data(base64Encoded:
+            "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADklEQVR4nGNgYGBgYAAAAAYAAXKCmeoAAAAASUVORK5CYII="))
+        try bytes.write(to: url)
+        let item = try await library.importImage(from: url, in: storage)
+        #expect(item.type == .image)
+        #expect(try Data(contentsOf: storage.assetURL(for: item)) == bytes)
+        let transfer = WallpaperPackageTransfer(storage: storage, appVersion: "0.1.0")
+        let exported = try await transfer.export(item, to: root)
+        let installed = try await library.importPackage(from: exported, using: transfer, approveUpdate: { _, _ in false })
+        #expect(installed.type == .image && installed.package != nil)
+        #expect(try Data(contentsOf: storage.assetURL(for: installed)) == bytes)
+        let thumbnail = storage.thumbnailURL(for: item.id)
+        #expect(try Data(contentsOf: thumbnail).starts(with: [0xff, 0xd8]))
+        try Data([0, 1, 2]).write(to: url)
+        await #expect(throws: StillImageError.self) { try await library.importImage(from: url, in: storage) }
+        #expect(try LocalDirectory.open(storage.libraryURL).names(limit: 1).count == 1)
+        try library.removeFiles(for: library.remove(wallpaperID: item.id), in: storage)
+        #expect(try Data(contentsOf: url) == Data([0, 1, 2]))
+        #expect(!FileManager.default.fileExists(atPath: thumbnail.path))
+    }
+
+    @Test
+    func newerLibraryCannotBeOverwrittenByAddingContent() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let storage = WallpaperStorage(rootURL: root)
+        try storage.prepareDirectories()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let bytes = Data(#"{"schemaVersion":99,"wallpapers":[{"type":"future"}]}"#.utf8)
+        try bytes.write(to: storage.metadataURL)
+        let library = WallpaperLibrary(persistence: .init(metadataURL: storage.metadataURL))
+        library.load()
+        #expect(throws: WallpaperLibraryError.self) { try library.addAurora() }
+        #expect(try Data(contentsOf: storage.metadataURL) == bytes)
+    }
+
+    @Test
+    func appearanceBoundsAndClockContinuity() {
+        var settings = AuroraSettings.defaults
+        settings.speed = .infinity
+        #expect(!settings.isValid)
+        settings = .defaults
+        settings.intensity = .nan
+        #expect(!settings.isValid)
+        var clock = AuroraClock()
+        clock.setRunning(true, at: 0)
+        let before = clock.phase(at: 5)
+        clock.setSpeed(2, at: 5)
+        #expect(clock.phase(at: 5) == before)
+        clock.setRunning(false, at: 6)
+        #expect(clock.phase(at: 60) == clock.phase(at: 6))
+        var video = VideoAppearance()
+        video.loop = .init(start: 2, end: 1)
+        #expect(!video.isValid)
+        video.loop = nil
+        video.zoom = .infinity
+        #expect(!video.isValid)
+    }
+}
+
+extension WallpaperStudioTests {
+    @Test
+    func sceneRejectsOutOfRangeAndOffStepProperties() throws {
+        var scene = WallpaperPackage(schemaVersion: 2, id: "studio.example.aurora", revision: 1,
+            title: "Fixture", author: "Test", type: "aurora", entrypoint: "", preview: "",
+            tags: nil, minimumAppVersion: "0.1.0", aurora: .defaults)
+        for speed in [0.0, 0.3, 3.25] {
+            scene.aurora?.speed = speed
+            let data = try JSONEncoder().encode(scene)
+            #expect(throws: PackageValidationError.invalidManifest) {
+                try WallpaperPackage.validate(data, appVersion: "0.1.0")
+            }
+        }
+        scene.aurora = .defaults
+        scene.entrypoint = "../another-file"
+        #expect(throws: PackageValidationError.invalidManifest) {
+            try WallpaperPackage.validate(JSONEncoder().encode(scene), appVersion: "0.1.0")
+        }
+    }
+
+    @Test
+    func oversizedImageIsRejectedBeforeCopy() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let storage = WallpaperStorage(rootURL: root.appendingPathComponent("managed"))
+        try storage.prepareDirectories()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("oversized.png")
+        try Data([0]).write(to: url)
+        let file = try FileHandle(forWritingTo: url)
+        try file.truncate(atOffset: UInt64(StillImageDecoder.byteLimit) + 1)
+        try file.close()
+        await #expect(throws: StillImageError.self) { try await WallpaperImport.kind(of: url) }
+        #expect(try LocalDirectory.open(storage.libraryURL).names(limit: 0).isEmpty)
     }
 }

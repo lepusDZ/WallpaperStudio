@@ -6,6 +6,7 @@ import OSLog
 final class VideoWallpaperView: NSView {
 
     private let renderer: VideoWallpaperRenderer
+    private var videoAppearance = VideoAppearance()
     private var wantsPlayback = false
 
     var onFailure: ((String) -> Void)? {
@@ -71,7 +72,27 @@ final class VideoWallpaperView: NSView {
     override func layout() {
         super.layout()
 
-        renderer.playerLayer.frame = bounds
+        layoutVideo()
+    }
+
+    func setAppearance(_ value: VideoAppearance) {
+        renderer.loopRange = value.loop
+        renderer.setSpeed(value.speed)
+        videoAppearance = value
+        layoutVideo()
+    }
+
+    private func layoutVideo() {
+        let video = renderer.playerLayer
+        let zoom = CGFloat(videoAppearance.zoom)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        video.bounds = CGRect(origin: .zero, size: bounds.size)
+        video.position = CGPoint(x: bounds.midX + CGFloat(videoAppearance.horizontal) * bounds.width * (zoom - 1) / 2,
+                                 y: bounds.midY + CGFloat(videoAppearance.vertical) * bounds.height * (zoom - 1) / 2)
+        video.setAffineTransform(CGAffineTransform(scaleX: videoAppearance.mirrored ? -zoom : zoom,
+                                                   y: videoAppearance.flipped ? -zoom : zoom))
+        CATransaction.commit()
     }
 
     // MARK: - Lifecycle

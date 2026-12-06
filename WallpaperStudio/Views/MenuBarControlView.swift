@@ -75,7 +75,7 @@ struct MenuBarControlView: View {
         let common = assigned.count == ids.count && Set(assigned.map(\.id)).count == 1 ? assigned.first : nil
         return HStack(spacing: 10) {
             if let common {
-                WallpaperThumbnailView(thumbnailURL: thumbnailURL(common))
+                WallpaperThumbnailView(thumbnailURL: thumbnailURL(common), settings: common.auroraSettings)
                     .frame(width: 96).clipShape(.rect(cornerRadius: 5))
             }
             VStack(alignment: .leading, spacing: 3) {
@@ -110,7 +110,7 @@ struct MenuBarControlView: View {
             destination?.apply(wallpaper.id, connected: connected, presented: presented, using: onApply)
         } label: {
             VStack(alignment: .leading, spacing: 5) {
-                WallpaperThumbnailView(thumbnailURL: thumbnailURL(wallpaper))
+                WallpaperThumbnailView(thumbnailURL: thumbnailURL(wallpaper), settings: wallpaper.auroraSettings)
                     .clipShape(.rect(cornerRadius: 5))
                 HStack(spacing: 3) {
                     if applied { Image(systemName: "checkmark").foregroundStyle(.tint) }

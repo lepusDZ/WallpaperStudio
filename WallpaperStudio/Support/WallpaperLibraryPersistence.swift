@@ -32,6 +32,12 @@ struct WallpaperLibraryPersistence: Sendable {
             let decoder = JSONDecoder()
             decoder.dateDecodingStrategy = .iso8601
 
+            struct Header: Decodable { let schemaVersion: Int? }
+            if let version = try decoder.decode(Header.self, from: data).schemaVersion,
+               version > WallpaperLibraryState.currentSchemaVersion {
+                return WallpaperLibraryState(schemaVersion: version)
+            }
+
             var state =
                 try decoder.decode(
                     WallpaperLibraryState.self,
@@ -75,6 +81,7 @@ struct WallpaperLibraryPersistence: Sendable {
     func save(
         _ state: WallpaperLibraryState
     ) throws {
+        guard state.schemaVersion <= WallpaperLibraryState.currentSchemaVersion else { throw WallpaperLibraryError.newerLibrary }
         try validateMetadataLocation()
         let directoryURL =
             metadataURL.deletingLastPathComponent()

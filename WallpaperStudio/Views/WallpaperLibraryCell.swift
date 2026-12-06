@@ -10,7 +10,7 @@ struct WallpaperLibraryCell: View {
     var body: some View {
         Button(action: select) {
             VStack(alignment: .leading, spacing: 7) {
-                WallpaperThumbnailView(thumbnailURL: thumbnailURL)
+                WallpaperThumbnailView(thumbnailURL: thumbnailURL, settings: wallpaper.auroraSettings)
                     .clipShape(.rect(cornerRadius: 5))
                 HStack {
                     Text(wallpaper.title).lineLimit(1)

@@ -43,7 +43,7 @@ enum WallpaperImportError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .unsupported: return "Choose a local movie or .wallpaperstudio folder. Links and aliases aren't supported."
+        case .unsupported: return "Choose a local image, movie or .wallpaperstudio folder. Links and aliases aren't supported."
         case .tooMany: return "Select up to \(WallpaperImport.limit) items at a time."
         case .unavailable: return "This wallpaper is no longer available."
         }
@@ -54,7 +54,7 @@ enum WallpaperImportError: LocalizedError {
 enum WallpaperImport {
     static let limit = 32
 
-    enum Kind: Sendable, Equatable { case movie, package }
+    enum Kind: Sendable, Equatable { case movie, image, package }
 
     static func kind(of url: URL) async throws -> Kind {
         guard url.isFileURL, (url.host ?? "").isEmpty, url.query == nil, url.fragment == nil,
@@ -64,9 +64,15 @@ enum WallpaperImport {
         guard let entry = try parent.info(url.lastPathComponent) else { throw WallpaperStorageError.sourceMissing }
         if entry.isFolder && url.pathExtension == "wallpaperstudio" { return .package }
         guard entry.isSingleFile, entry.st_size > 0,
-              UTType(filenameExtension: url.pathExtension)?.conforms(to: .movie) == true,
+              let type = UTType(filenameExtension: url.pathExtension),
               try url.resourceValues(forKeys: [.isAliasFileKey]).isAliasFile != true
         else { throw WallpaperImportError.unsupported }
+        let imageTypes: [UTType] = [.jpeg, .png, .heic, .heif]
+        if imageTypes.contains(type) {
+            guard entry.st_size <= Int64(StillImageDecoder.byteLimit) else { throw StillImageError.unsupported }
+            return .image
+        }
+        guard type.conforms(to: .movie) else { throw WallpaperImportError.unsupported }
         return .movie
     }
 
@@ -114,7 +120,7 @@ extension WallpaperLibrary {
     @discardableResult
     func importMovie(from url: URL, in storage: WallpaperStorage, duplicating original: Wallpaper? = nil) async throws -> Wallpaper {
         let id = UUID()
-        let asset = try await storage.importVideo(from: url, wallpaperID: id)
+        let asset = try await storage.importMedia(from: url, wallpaperID: id)
         let now = Date()
         var item = Wallpaper(
             id: id, title: url.deletingPathExtension().lastPathComponent,
@@ -135,6 +141,7 @@ extension WallpaperLibrary {
             if let original {
                 guard let current = wallpaper(withID: original.id), current.type == .video, current.package == nil,
                       current.hasSameMedia(as: original) else { throw WallpaperImportError.unavailable }
+                item.videoOverride = current.videoOverride
                 item.title = duplicateTitle(for: current.title)
                 item.scalingMode = current.scalingMode
             }
@@ -144,6 +151,27 @@ extension WallpaperLibrary {
             catch { throw PackageTransferError.cleanup }
             try Task.checkCancellation()
             throw failure
+        }
+        try finishImport(item, in: storage)
+        return item
+    }
+
+    @discardableResult
+    func importImage(from url: URL, in storage: WallpaperStorage) async throws -> Wallpaper {
+        let id = UUID()
+        let asset = try await storage.importMedia(from: url, wallpaperID: id, byteLimit: Int64(StillImageDecoder.byteLimit))
+        let now = Date()
+        let item = Wallpaper(id: id, title: url.deletingPathExtension().lastPathComponent,
+            assetRelativePath: asset.relativePath, originalFilename: asset.originalFilename,
+            originalFileExtension: asset.originalFileExtension, type: .image, createdAt: now, updatedAt: now)
+        do {
+            let image = try await StillImageDecoder.shared.decode(storage.assetURL(for: item), maxSide: 1280)
+            let bytes = try VideoThumbnailGenerator.encodeJPEG(image)
+            try Task.checkCancellation()
+            try bytes.write(to: storage.writableThumbnailURL(for: id), options: .atomic)
+        } catch {
+            try removeFiles(for: item, in: storage)
+            throw error
         }
         try finishImport(item, in: storage)
         return item

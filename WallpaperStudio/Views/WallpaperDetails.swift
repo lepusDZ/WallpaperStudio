@@ -21,14 +21,14 @@ struct WallpaperEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text(item.package == nil ? "Rename Wallpaper" : "Edit Details").font(.title2.bold())
+            Text(item.contentID == nil ? "Rename Wallpaper" : "Edit Details").font(.title2.bold())
             Form {
                 TextField("Title", text: $title)
                 if item.author != nil {
                     TextField("Author", text: $author)
                     TextField("Tags", text: $tags, axis: .vertical)
                         .lineLimit(2...5)
-                    Text("One tag per line. Edits stay in your library and won’t change the exported package.")
+                    Text(item.type == .aurora ? "One tag per line. Exporting edits creates a local variant." : "One tag per line. Edits stay in your library and won’t change the exported package.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }

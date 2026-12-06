@@ -15,19 +15,30 @@ extension PerformancePolicy {
 struct AuroraClock {
     private var accumulated: TimeInterval = 0
     private var started: TimeInterval?
+    private var speed: Double = 1
 
     mutating func setRunning(_ running: Bool, at now: TimeInterval) {
         if running {
             if started == nil { started = now }
-        } else if let start = started {
-            accumulated += max(0, now - start)
+        } else if started != nil {
+            accumulated = elapsed(at: now)
             started = nil
         }
     }
 
+    mutating func setSpeed(_ speed: Double, at now: TimeInterval) {
+        guard speed != self.speed else { return }
+        accumulated = elapsed(at: now)
+        if started != nil { started = now }
+        self.speed = speed
+    }
+
+    private func elapsed(at now: TimeInterval) -> TimeInterval {
+        accumulated + (started.map { max(0, now - $0) * speed } ?? 0)
+    }
+
     func phase(at now: TimeInterval) -> Float {
-        let elapsed = accumulated + (started.map { max(0, now - $0) } ?? 0)
-        return Float(elapsed.truncatingRemainder(dividingBy: 90) * (2 * Double.pi / 90))
+        Float(elapsed(at: now).truncatingRemainder(dividingBy: 90) * (2 * Double.pi / 90))
     }
 }
 
@@ -82,6 +93,14 @@ final class AuroraRenderer: NSObject, WallpaperRenderer, MTKViewDelegate {
     private let canvas: MTKView
     private var resources: AuroraResources?
     private var clock = AuroraClock()
+    private var settings = AuroraSettings.defaults
+
+    // Three float4 values match the Metal uniform layout on all supported targets.
+    private struct Uniforms {
+        var frame: SIMD4<Float>
+        var firstColor: SIMD4<Float>
+        var secondColor: SIMD4<Float>
+    }
     private let slots = DispatchSemaphore(value: 2)
     private var drawableSize: CGSize
     var view: NSView { canvas }
@@ -112,6 +131,12 @@ final class AuroraRenderer: NSObject, WallpaperRenderer, MTKViewDelegate {
         } else {
             canvas.isPaused = true
         }
+    }
+
+    func setSettings(_ next: AuroraSettings) {
+        guard next != settings else { return }
+        clock.setSpeed(next.speed, at: CACurrentMediaTime())
+        settings = next
     }
 
     // There is no source rectangle to crop. The shader fills the current drawable.
@@ -149,10 +174,16 @@ final class AuroraRenderer: NSObject, WallpaperRenderer, MTKViewDelegate {
         }
 
         // Use the acquired texture's pixels, even during a backing-scale transition.
-        var frame = SIMD4<Float>(Float(drawable.texture.width), Float(drawable.texture.height),
-                                 clock.phase(at: CACurrentMediaTime()), 0)
+        let first = settings.violet
+        let second = settings.teal
+        var uniforms = Uniforms(
+            frame: SIMD4(Float(drawable.texture.width), Float(drawable.texture.height),
+                         clock.phase(at: CACurrentMediaTime()), Float(settings.intensity)),
+            firstColor: SIMD4(Float(first.red), Float(first.green), Float(first.blue), 0),
+            secondColor: SIMD4(Float(second.red), Float(second.green), Float(second.blue), 0)
+        )
         encoder.setRenderPipelineState(resources.pipeline)
-        encoder.setFragmentBytes(&frame, length: MemoryLayout<SIMD4<Float>>.stride, index: 0)
+        encoder.setFragmentBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         encoder.endEncoding()
 

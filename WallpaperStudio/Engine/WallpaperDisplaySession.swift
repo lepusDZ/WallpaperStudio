@@ -23,6 +23,14 @@ final class WallpaperDisplaySession {
     func stop() { windowController.stop() }
     func setScalingMode(_ mode: WallpaperScalingMode) { windowController.surface.setScalingMode(mode) }
 
+    func setVideoAppearance(_ appearance: VideoAppearance) {
+        windowController.surface.setVideoAppearance(appearance)
+    }
+
+    func setAuroraSettings(_ settings: AuroraSettings) {
+        windowController.surface.setAuroraSettings(settings)
+    }
+
     func update(display: DisplayDescriptor, screen: NSScreen) {
         self.display = display
         windowController.updateDisplay(display, screen: screen)

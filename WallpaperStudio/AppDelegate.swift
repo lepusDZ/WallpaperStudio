@@ -26,6 +26,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         wallpaperLibrary = WallpaperLibrary(persistence: .init(metadataURL: storage.metadataURL))
         wallpaperEngine = WallpaperEngine(wallpaperStorage: storage)
         super.init()
+        wallpaperEngine.displayAuroraOverride = { [weak library = wallpaperLibrary] id, display in
+            library?.assignments.first {
+                $0.wallpaperID == id && $0.displayIdentity.persistentID == display.rawValue
+            }?.auroraOverride
+        }
     }
 
     // Session resignation can arrive before didFinishLaunching for an inactive login.
@@ -57,6 +62,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         wallpaperLibrary.load()
+        if wallpaperLibrary.state.schemaVersion > WallpaperLibraryState.currentSchemaVersion {
+            presentError(title: "Newer Library", message: WallpaperLibraryError.newerLibrary.localizedDescription)
+            return
+        }
         packageChanges = observeDirectory(wallpaperStorage.packagesURL) { [weak self] in
             self?.refreshAssetAvailability()
         }
@@ -198,9 +207,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             wallpaperEngine.restoreDisplayPreferences(
                 from: DisplayID(rawValue: assignment.displayIdentity.persistentID), to: match.display.id
             )
-            wallpaperEngine.assignWallpaper(wallpaper, to: match.display.id, retryFailure: false)
             do { try wallpaperLibrary.refreshDisplayIdentity(for: assignment, using: match.display) }
             catch { Logger.storage.error("Could not refresh display identity: \(error.localizedDescription)") }
+            wallpaperEngine.assignWallpaper(wallpaper, to: match.display.id, retryFailure: false)
         }
         if wallpaperEngine.state == .stopped, wallpaperEngine.hasAnyWallpaperAssignment {
             _ = wallpaperEngine.start()
@@ -234,15 +243,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: - Thumbnails
 
     private func generateMissingThumbnails() async {
-        for wallpaper in wallpaperLibrary.wallpapers where wallpaper.type == .video && wallpaper.package == nil {
+        for wallpaper in wallpaperLibrary.wallpapers where wallpaper.type != .aurora && wallpaper.package == nil {
             guard !Task.isCancelled else { return }
             guard let thumbnailURL = try? wallpaperStorage.writableThumbnailURL(for: wallpaper.id) else { continue }
 
             guard !FileManager.default.fileExists(atPath: thumbnailURL.path) else { continue }
 
             do {
-                let video = try wallpaperStorage.assetURL(for: wallpaper)
-                try await videoThumbnailGenerator.generate(from: video, to: thumbnailURL)
+                let url = try wallpaperStorage.assetURL(for: wallpaper)
+                if wallpaper.type == .image {
+                    let image = try await StillImageDecoder.shared.decode(url, maxSide: 1280)
+                    try Task.checkCancellation()
+                    try VideoThumbnailGenerator.encodeJPEG(image).write(to: thumbnailURL, options: .atomic)
+                } else {
+                    try await videoThumbnailGenerator.generate(from: url, to: thumbnailURL)
+                }
                 if wallpaperLibrary.wallpaper(withID: wallpaper.id) == nil {
                     try? wallpaperStorage.removeThumbnail(for: wallpaper.id)
                 }
@@ -284,11 +299,11 @@ extension AppDelegate {
         }
     }
 
-    private func packageTransfer() throws -> VideoPackageTransfer {
+    private func packageTransfer() throws -> WallpaperPackageTransfer {
         guard let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String else {
             throw PackageTransferError.unavailableVersion
         }
-        return VideoPackageTransfer(storage: wallpaperStorage, appVersion: version)
+        return WallpaperPackageTransfer(storage: wallpaperStorage, appVersion: version)
     }
 
     func importWallpaper() { chooseImports(packages: false) }
@@ -306,7 +321,7 @@ extension AppDelegate {
         if packages {
             panel.message = "Choose .wallpaperstudio folders."
         } else {
-            panel.allowedContentTypes = [.movie]
+            panel.allowedContentTypes = [.movie, .jpeg, .png, .heic, .heif]
         }
         if panel.runModal() == .OK { importFiles(panel.urls) }
     }
@@ -321,6 +336,8 @@ extension AppDelegate {
             let report = try await WallpaperImport.run(urls, progress: { self.wallpaperLibrary.importProgress = $0 }) {
                 url, kind in
                 switch kind {
+                case .image:
+                    _ = try await self.wallpaperLibrary.importImage(from: url, in: self.wallpaperStorage)
                 case .movie:
                     _ = try await self.wallpaperLibrary.importMovie(from: url, in: self.wallpaperStorage)
                 case .package:

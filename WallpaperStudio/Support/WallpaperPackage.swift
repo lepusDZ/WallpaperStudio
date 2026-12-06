@@ -8,9 +8,9 @@ enum PackageValidationError: Error, Equatable {
 }
 
 /// Paths are relative names, never durable access tokens.
-struct WallpaperPackage: Codable, Equatable, Sendable {
+struct WallpaperPackage: Codable, Hashable, Sendable {
     let schemaVersion: Int
-    let id: String
+    var id: String
     let revision: Int32
     let title: String
     let author: String
@@ -19,6 +19,8 @@ struct WallpaperPackage: Codable, Equatable, Sendable {
     var preview: String
     let tags: [String]?
     let minimumAppVersion: String
+
+    var aurora: AuroraSettings? = nil
 
     private typealias Failure = PackageValidationError
     static let manifestLimit = 64 * 1024
@@ -34,7 +36,7 @@ struct WallpaperPackage: Codable, Equatable, Sendable {
               let header = try? decoder.decode(Header.self, from: data) else {
             throw Failure.invalidManifest
         }
-        guard header.schemaVersion == 1 else { throw Failure.unsupportedSchema }
+        guard [1, 2].contains(header.schemaVersion) else { throw Failure.unsupportedSchema }
         guard let package = try? decoder.decode(Self.self, from: data) else {
             throw Failure.invalidManifest
         }
@@ -56,12 +58,24 @@ struct WallpaperPackage: Codable, Equatable, Sendable {
         guard package.revision > 0, validText(package.title, limit: 160),
               validText(package.author, limit: 160), tags.count <= 16,
               tags.allSatisfy({ validText($0, limit: 40) }) else { throw Failure.invalidMetadata }
-        guard package.type == "video" else { throw Failure.unsupportedType }
+
         let current = try version(appVersion)
         let minimum = try version(package.minimumAppVersion)
         guard !current.lexicographicallyPrecedes(minimum) else { throw Failure.newerAppRequired }
+        if package.schemaVersion == 2 && package.type == "aurora" {
+            guard package.entrypoint.isEmpty, package.preview.isEmpty,
+                  package.aurora?.isValid == true else { throw Failure.invalidManifest }
+            return package
+        }
+        let allowed: [String]
+        switch (package.schemaVersion, package.type) {
+        case (1, "video"): allowed = ["mp4", "mov", "m4v"]
+        case (2, "image"): allowed = ["png", "jpg", "jpeg", "heif", "heic"]
+        default: throw Failure.unsupportedType
+        }
+        guard package.aurora == nil else { throw Failure.invalidManifest }
         guard validPath(package.entrypoint), validPath(package.preview),
-              ["mp4", "mov", "m4v"].contains(package.videoExtension),
+              allowed.contains(package.videoExtension), package.entrypoint != package.preview,
               ["png", "jpg", "jpeg"].contains(package.previewExtension) else {
             throw Failure.invalidPath
         }
@@ -106,10 +120,19 @@ struct WallpaperPackage: Codable, Equatable, Sendable {
 
         let package = try validate(manifest, appVersion: appVersion)
         do {
+            if package.schemaVersion == 2 && package.type == "aurora" {
+                guard try root.names(limit: 1) == ["manifest.json"] else { throw Failure.invalidTree }
+                return package
+            }
             try package.checkTree(root)
             try Task.checkCancellation()
-            let header = try read(package.entrypoint, in: root, limit: 4097, prefixOnly: true)
-            guard validVideo(header) else { throw Failure.invalidVideo }
+            if package.type == "image" {
+                let data = try read(package.entrypoint, in: root, limit: StillImageDecoder.byteLimit)
+                _ = try StillImageDecoder.decode(data, maxSide: 1280, expectedExtension: package.videoExtension)
+            } else {
+                let header = try read(package.entrypoint, in: root, limit: 4097, prefixOnly: true)
+                guard validVideo(header) else { throw Failure.invalidVideo }
+            }
             try Task.checkCancellation()
             let cover = try read(package.preview, in: root, limit: previewLimit)
             guard package.validPreview(cover) else { throw Failure.invalidPreview }
@@ -160,7 +183,8 @@ struct WallpaperPackage: Codable, Equatable, Sendable {
                           item.st_size > 0, item.st_size <= remaining else { throw Failure.invalidTree }
                     remaining -= item.st_size
                     if path == preview && item.st_size > Self.previewLimit { throw Failure.invalidPreview }
-                    if path == entrypoint && item.st_size < 16 { throw Failure.invalidVideo }
+                    if path == entrypoint && type == "image" && item.st_size > StillImageDecoder.byteLimit { throw Failure.invalidTree }
+                    if path == entrypoint && type == "video" && item.st_size < 16 { throw Failure.invalidVideo }
                 }
             }
         }

@@ -182,7 +182,7 @@ struct RendererTests {
         let library = WallpaperLibrary(persistence: .init(metadataURL: storage.metadataURL))
         let item = try library.addAurora()
         let again = try library.addAurora()
-        #expect(item.id == again.id && library.wallpapers.count == 1 && library.assignments.isEmpty)
+        #expect(item.id != again.id && library.wallpapers.count == 2 && library.assignments.isEmpty)
         try library.toggleFavorite(item.id)
         library.load()
         library.refreshMissingAssets(in: storage)
@@ -198,6 +198,6 @@ struct RendererTests {
         try Data([7]).write(to: sentinel)
         try library.removeFiles(for: library.remove(wallpaperID: item.id), in: storage)
         #expect(try Data(contentsOf: sentinel) == Data([7]))
-        #expect(library.wallpapers.isEmpty)
+        #expect(library.wallpapers.map(\.id) == [again.id])
     }
 }

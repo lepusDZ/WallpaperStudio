@@ -17,7 +17,14 @@ static float grain(float2 pixel) {
     return fract((p.x + p.y) * p.z);
 }
 
-fragment half4 auroraFragment(AuroraVertex in [[stage_in]], constant float4 &frame [[buffer(0)]]) {
+struct AuroraUniforms {
+    float4 frame;
+    float4 firstColor;
+    float4 secondColor;
+};
+
+fragment half4 auroraFragment(AuroraVertex in [[stage_in]], constant AuroraUniforms &settings [[buffer(0)]]) {
+    float4 frame = settings.frame;
     float2 uv = in.position.xy / frame.xy;
     float2 p = (in.position.xy - 0.5f * frame.xy) / frame.y;
     float phase = frame.z;
@@ -27,8 +34,8 @@ fragment half4 auroraFragment(AuroraVertex in [[stage_in]], constant float4 &fra
     float ribbon = exp2(-90.0f * d * d);
     float drift = 0.5f + 0.5f * sin(2.9f * p.x - phase + 1.6f * p.y);
     float3 sky = mix(float3(0.024f, 0.055f, 0.16f), float3(0.08f, 0.04f, 0.19f), uv.y);
-    float3 light = mix(float3(0.38f, 0.19f, 0.71f), float3(0.02f, 0.64f, 0.58f), drift);
-    float3 color = sky + light * (0.67f * glow + 0.33f * ribbon);
+    float3 light = mix(settings.firstColor.xyz, settings.secondColor.xyz, drift);
+    float3 color = sky + light * (frame.w * (0.67f * glow + 0.33f * ribbon));
     // Screen-space dither stays fixed while the light moves.
     color += (grain(in.position.xy) - 0.5f) / 128.0f;
     return half4(half3(color), 1.0h);

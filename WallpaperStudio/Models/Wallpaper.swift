@@ -3,8 +3,15 @@ import Foundation
 enum WallpaperType: String, Codable, Hashable, Sendable {
     case video
     case aurora
+    case image
 
-    var displayName: String { self == .aurora ? "Animated gradient" : "Video" }
+    var displayName: String {
+        switch self {
+        case .aurora: "Animated gradient"
+        case .image: "Image"
+        case .video: "Video"
+        }
+    }
 }
 
 struct Wallpaper: Identifiable, Codable, Hashable, Sendable {
@@ -22,6 +29,17 @@ struct Wallpaper: Identifiable, Codable, Hashable, Sendable {
     let originalFilename: String
     let originalFileExtension: String
     let type: WallpaperType
+    var videoOverride: VideoAppearance?
+    var videoAppearance: VideoAppearance { videoOverride ?? VideoAppearance() }
+    var scenePackage: WallpaperPackage?
+    var contentID: String? { package?.contentID ?? scenePackage?.id }
+    var packageDefaults: AuroraSettings {
+        guard let defaults = scenePackage?.aurora, defaults.isValid else { return .defaults }
+        return defaults
+    }
+    var auroraOverride: AuroraSettings?
+    var auroraSettings: AuroraSettings { auroraOverride ?? packageDefaults }
+
     var scalingMode: WallpaperScalingMode
     let createdAt: Date
     var updatedAt: Date
@@ -67,6 +85,11 @@ struct Wallpaper: Identifiable, Codable, Hashable, Sendable {
         originalFileExtension = try values.decodeIfPresent(String.self, forKey: .originalFileExtension)
             ?? (originalFilename as NSString).pathExtension
         type = try values.decodeIfPresent(WallpaperType.self, forKey: .type) ?? .video
+        let appearance = try values.decodeIfPresent(VideoAppearance.self, forKey: .videoOverride)
+        videoOverride = appearance?.isValid == true ? appearance : nil
+        scenePackage = try values.decodeIfPresent(WallpaperPackage.self, forKey: .scenePackage)
+        let settings = try values.decodeIfPresent(AuroraSettings.self, forKey: .auroraOverride)
+        auroraOverride = settings?.isValid == true ? settings : nil
         scalingMode = try values.decodeIfPresent(WallpaperScalingMode.self, forKey: .scalingMode) ?? .fill
         createdAt = try values.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date(timeIntervalSince1970: 0)
         updatedAt = try values.decodeIfPresent(Date.self, forKey: .updatedAt) ?? createdAt
@@ -88,9 +111,9 @@ struct Wallpaper: Identifiable, Codable, Hashable, Sendable {
         let title = try Self.cleaned(title, limit: 160)
         if self.title != title {
             self.title = title
-            if package != nil { localEdits.insert(.title) }
+            if contentID != nil { localEdits.insert(.title) }
         }
-        guard package != nil, let author else { return }
+        guard contentID != nil, let author else { return }
         let credit = try Self.cleaned(author, limit: 160)
         var unique: [String] = []
         for tag in tags {

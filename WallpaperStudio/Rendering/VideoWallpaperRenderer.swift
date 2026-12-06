@@ -12,6 +12,7 @@ final class VideoWallpaperRenderer {
     // for looping to continue.
     private var looper: AVPlayerLooper?
     private let templateItem: AVPlayerItem
+    var loopRange: VideoAppearance.Loop?
     private var preparation: Task<Void, Never>?
     private var itemObservation: NSKeyValueObservation?
 
@@ -107,7 +108,16 @@ final class VideoWallpaperRenderer {
                 guard !tracks.isEmpty else { throw VideoImportError.noVideoTrack }
 
                 guard !Task.isCancelled, let self else { return }
-                let loop = AVPlayerLooper(player: self.player, templateItem: self.templateItem)
+                let loop: AVPlayerLooper
+                if let range = self.loopRange {
+                    guard range.isValid, range.end <= duration.seconds else { throw VideoImportError.invalidAppearance }
+                    let start = CMTime(seconds: range.start, preferredTimescale: 60000)
+                    let end = CMTime(seconds: range.end, preferredTimescale: 60000)
+                    loop = AVPlayerLooper(player: self.player, templateItem: self.templateItem,
+                                          timeRange: CMTimeRange(start: start, end: end))
+                } else {
+                    loop = AVPlayerLooper(player: self.player, templateItem: self.templateItem)
+                }
                 self.looper = loop
                 self.observePlayerStatus(loop)
                 self.preparation = nil
@@ -121,6 +131,14 @@ final class VideoWallpaperRenderer {
         Logger.rendering.info(
             "Playing video: \(self.sourceName, privacy: .public)"
         )
+    }
+
+    func setSpeed(_ speed: VideoAppearance.Speed) {
+        let rate = Float(speed.rawValue)
+        guard player.defaultRate != rate else { return }
+        let playing = player.rate != 0
+        player.defaultRate = rate
+        if playing { player.rate = rate }
     }
 
     func pause() {

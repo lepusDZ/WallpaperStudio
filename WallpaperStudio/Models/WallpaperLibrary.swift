@@ -29,7 +29,7 @@ final class WallpaperLibrary: ObservableObject {
 
     func refreshMissingAssets(in storage: WallpaperStorage) {
         let missing = Set(wallpapers.compactMap { wallpaper -> UUID? in
-            guard wallpaper.type == .video else { return nil }
+            guard wallpaper.type != .aurora else { return nil }
             guard let path = try? storage.assetURL(for: wallpaper).path else { return wallpaper.id }
             return FileManager.default.isReadableFile(atPath: path) ? nil : wallpaper.id
         })
@@ -38,9 +38,12 @@ final class WallpaperLibrary: ObservableObject {
 
     /// Adding the built-in wallpaper never assigns a display or creates a media file.
     func addAurora() throws -> Wallpaper {
-        if let existing = wallpapers.first(where: { $0.type == .aurora }) { return existing }
         let now = Date()
-        let item = Wallpaper(id: UUID(), title: "Aurora", assetRelativePath: "",
+        let titles = Set(wallpapers.map { $0.title.lowercased() })
+        var number = 1
+        while titles.contains(number == 1 ? "aurora" : "aurora \(number)") { number += 1 }
+        let title = number == 1 ? "Aurora" : "Aurora \(number)"
+        let item = Wallpaper(id: UUID(), title: title, assetRelativePath: "",
                              originalFilename: "", originalFileExtension: "", type: .aurora,
                              createdAt: now, updatedAt: now)
         try add(item)
@@ -84,7 +87,7 @@ final class WallpaperLibrary: ObservableObject {
     }
 
     func removeFiles(for removed: Wallpaper, in storage: WallpaperStorage) throws {
-        guard removed.type == .video, wallpaper(withID: removed.id) == nil else { return }
+        guard removed.type != .aurora, wallpaper(withID: removed.id) == nil else { return }
         if removed.package == nil { try storage.removeThumbnail(for: removed.id) }
         // A legacy filename can belong to several library entries.
         guard !wallpapers.contains(where: {
@@ -95,9 +98,22 @@ final class WallpaperLibrary: ObservableObject {
 
     func assign(wallpaperID: UUID, to display: DisplayDescriptor) throws {
         guard wallpaper(withID: wallpaperID) != nil else { throw WallpaperLibraryError.wallpaperNotFound }
+        if assignments.contains(where: {
+            $0.wallpaperID == wallpaperID && $0.displayIdentity == DisplayIdentity(display: display)
+        }) { return }
         var next = state
         next.assignments.removeAll { $0.displayIdentity.persistentID == display.id.rawValue }
         next.assignments.append(.init(displayIdentity: DisplayIdentity(display: display), wallpaperID: wallpaperID))
+        try commit(next)
+    }
+
+    func updateAuroraOverride(_ settings: AuroraSettings?, wallpaperID: UUID, displayID: DisplayID) throws {
+        guard wallpaper(withID: wallpaperID)?.type == .aurora, settings?.isValid != false,
+              let index = assignments.firstIndex(where: {
+                  $0.wallpaperID == wallpaperID && $0.displayIdentity.persistentID == displayID.rawValue
+              }) else { throw WallpaperLibraryError.invalidAuroraSettings }
+        var next = state
+        next.assignments[index].auroraOverride = settings
         try commit(next)
     }
 
@@ -137,6 +153,22 @@ final class WallpaperLibrary: ObservableObject {
         try update(id) { $0.scalingMode = mode }
     }
 
+    func updateVideoAppearance(_ appearance: VideoAppearance, for id: UUID) throws -> Wallpaper {
+        try update(id) { wallpaper in
+            guard wallpaper.type == .video, appearance.isValid else { throw VideoImportError.invalidAppearance }
+            wallpaper.videoOverride = appearance == VideoAppearance() ? nil : appearance
+        }
+    }
+
+    func updateAurora(_ settings: AuroraSettings, for id: UUID) throws -> Wallpaper {
+        try update(id) { wallpaper in
+            guard wallpaper.type == .aurora, settings.isValid else {
+                throw WallpaperLibraryError.invalidAuroraSettings
+            }
+            wallpaper.auroraOverride = settings == wallpaper.packageDefaults ? nil : settings
+        }
+    }
+
     private func update(_ id: UUID, change: (inout Wallpaper) throws -> Void) throws -> Wallpaper {
         guard let index = wallpapers.firstIndex(where: { $0.id == id }) else {
             throw WallpaperLibraryError.wallpaperNotFound
@@ -156,7 +188,7 @@ final class WallpaperLibrary: ObservableObject {
     }
 
     // Older entries lack credits. Backfill them without forcing a write on launch.
-    func loadMissingCredits(using transfer: VideoPackageTransfer) async {
+    func loadMissingCredits(using transfer: WallpaperPackageTransfer) async {
         var credits: [UUID: WallpaperPackage] = [:]
         for item in wallpapers where item.package != nil && item.author == nil {
             guard !Task.isCancelled else { return }
@@ -178,15 +210,17 @@ final class WallpaperLibrary: ObservableObject {
 }
 
 enum WallpaperLibraryError: LocalizedError {
-    case duplicateWallpaperID, wallpaperNotFound, displayNotFound, tooManyTags
-    case invalidText(Int)
+    case newerLibrary, duplicateWallpaperID, wallpaperNotFound, displayNotFound, tooManyTags
+    case invalidText(Int), invalidAuroraSettings
 
     var errorDescription: String? {
         switch self {
+        case .newerLibrary: return "This library needs a newer version of Wallpaper Studio. Its files have been preserved."
         case .duplicateWallpaperID: return "A wallpaper with this ID already exists in the library."
         case .wallpaperNotFound: return "The selected wallpaper is no longer in the library."
         case .displayNotFound: return "The selected display is no longer connected."
         case .tooManyTags: return "Use up to 16 tags."
+        case .invalidAuroraSettings: return "Choose Aurora colors, speed and intensity within the supported ranges."
         case .invalidText(let limit): return "Enter nonblank text without control characters, up to \(limit) UTF-8 bytes per field."
         }
     }
@@ -195,7 +229,7 @@ enum WallpaperLibraryError: LocalizedError {
 extension WallpaperLibrary {
     /// No suspension between exclusive install and the atomic Library.json write.
     /// Other library operations may run during copying, so compare the old receipt again.
-    func importPackage(from source: URL, using transfer: VideoPackageTransfer,
+    func importPackage(from source: URL, using transfer: WallpaperPackageTransfer,
                        approveUpdate: (Wallpaper, WallpaperPackage) -> Bool,
                        didCommit: (Wallpaper) -> Void = { _ in }) async throws -> Wallpaper {
         let access = source.startAccessingSecurityScopedResource()
@@ -203,6 +237,30 @@ extension WallpaperLibrary {
         let manifest = try await transfer.inspect(source)
         let previous = try existingPackage(manifest)
         if let previous, !approveUpdate(previous, manifest) { throw CancellationError() }
+        if manifest.type == "aurora" {
+            // All scene data is in the validated value. Never reopen an imported resource at render time.
+            guard try await transfer.inspect(source) == manifest else { throw PackageTransferError.changed }
+            try Task.checkCancellation()
+            let current = try existingPackage(manifest)
+            guard current?.id == previous?.id, current?.scenePackage == previous?.scenePackage else {
+                throw PackageTransferError.changed
+            }
+            let now = Date()
+            var item = Wallpaper(id: current?.id ?? UUID(), title: manifest.title, assetRelativePath: "",
+                                 originalFilename: "", originalFileExtension: "", type: .aurora,
+                                 createdAt: current?.createdAt ?? now, updatedAt: now)
+            item.scenePackage = manifest
+            item.auroraOverride = current?.auroraOverride
+            item.applyPackageMetadata(manifest, replacing: current)
+            if let current {
+                let replacement = item
+                item = try update(current.id) { $0 = replacement }
+            } else {
+                try add(item)
+            }
+            didCommit(item)
+            return item
+        }
         let staged = try await transfer.stageImport(source, expected: manifest)
         var owned = staged
         var installed: Wallpaper
@@ -223,9 +281,10 @@ extension WallpaperLibrary {
                 id: owner, title: manifest.title, assetRelativePath: receipt.path(owner),
                 originalFilename: (manifest.entrypoint as NSString).lastPathComponent,
                 originalFileExtension: (manifest.entrypoint as NSString).pathExtension,
-                package: receipt, scalingMode: current?.scalingMode ?? .fill,
+                package: receipt, type: manifest.type == "image" ? .image : .video, scalingMode: current?.scalingMode ?? .fill,
                 createdAt: current?.createdAt ?? now, updatedAt: now
             )
+            installed.videoOverride = current?.videoOverride
             installed.applyPackageMetadata(manifest, replacing: current)
             var next = state
             if let index = next.wallpapers.firstIndex(where: { $0.id == owner }) {
@@ -253,11 +312,15 @@ extension WallpaperLibrary {
     }
 
     private func existingPackage(_ manifest: WallpaperPackage) throws -> Wallpaper? {
-        let matches = wallpapers.filter { $0.package?.contentID == manifest.id }
+        let matches = wallpapers.filter { $0.contentID == manifest.id }
         guard matches.count <= 1 else { throw PackageTransferError.duplicate }
-        guard let item = matches.first, let old = item.package else { return nil }
-        guard old.revision != manifest.revision else { throw PackageTransferError.duplicate }
-        guard old.revision < manifest.revision else { throw PackageTransferError.older }
+        guard let item = matches.first else { return nil }
+        guard item.type.rawValue == manifest.type,
+              let revision = item.scenePackage?.revision ?? item.package?.revision else {
+            throw PackageTransferError.changed
+        }
+        guard revision != manifest.revision else { throw PackageTransferError.duplicate }
+        guard revision < manifest.revision else { throw PackageTransferError.older }
         return item
     }
 

@@ -53,6 +53,9 @@ final class VideoPreviewRenderer: WallpaperRenderer {
 
 struct WallpaperPreview: NSViewRepresentable {
     let source: WallpaperSource
+    var videoAppearance = VideoAppearance()
+    var scaling: WallpaperScalingMode = .fit
+    var auroraSettings = AuroraSettings.defaults
     let policy: PerformancePolicy
     let onWindowClose: () -> Void
 
@@ -114,7 +117,11 @@ struct WallpaperPreview: NSViewRepresentable {
         surface.onWindowClose = onWindowClose
         surface.onFailure = { [weak surface] message in surface?.showFailure(message) }
         do {
-            surface.install(try source.makeRenderer(for: .preview, frame: surface.bounds, scaling: .fit))
+            // Customized video uses the desktop renderer on a separate player so transforms never flip controls.
+            let customized = videoAppearance != VideoAppearance()
+            surface.install(try source.makeRenderer(for: customized ? .desktop : .preview,
+                                                    frame: surface.bounds, scaling: scaling))
+            surface.setVideoAppearance(videoAppearance)
         } catch {
             surface.showFailure(error.localizedDescription)
         }
@@ -123,6 +130,9 @@ struct WallpaperPreview: NSViewRepresentable {
 
     func updateNSView(_ surface: PreviewSurface, context: Context) {
         surface.onWindowClose = onWindowClose
+        surface.setVideoAppearance(videoAppearance)
+        surface.setScalingMode(scaling)
+        surface.setAuroraSettings(auroraSettings)
         surface.requestedPolicy = policy
     }
 

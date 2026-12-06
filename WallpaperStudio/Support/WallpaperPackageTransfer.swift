@@ -16,7 +16,7 @@ enum PackageTransferError: LocalizedError, Equatable {
         case .invalidDestination: return "Choose a folder outside Wallpaper Studio storage and other packages."
         case .previousCopyRetained: return "The update was saved. The previous package could not be removed. Review the Packages folder."
         case .cleanup: return "Transfer stopped. A partial copy could not be removed. Check the destination folder."
-        case .invalidPackage: return "Choose a valid video package compatible with this version of Wallpaper Studio."
+        case .invalidPackage: return "Choose a valid wallpaper package compatible with this version of Wallpaper Studio."
         case .unsupportedMovie: return "This video cannot be packaged. Use a compatible MP4, M4V or MOV."
         case .unavailableVersion: return "The app version is missing. Package transfer is unavailable."
         }
@@ -38,7 +38,9 @@ struct PackageReceipt: Codable, Hashable, Sendable {
     func path(_ owner: UUID) -> String { "Packages/\(directory(owner))/\(movie)" }
 
     func root(for item: Wallpaper, in storage: WallpaperStorage) throws -> URL {
-        guard ["movie.mp4", "movie.mov", "movie.m4v"].contains(movie),
+        let names = item.type == .image ? ["image.jpg", "image.jpeg", "image.png", "image.heic", "image.heif"]
+                                        : ["movie.mp4", "movie.mov", "movie.m4v"]
+        guard names.contains(movie),
               ["preview.png", "preview.jpg", "preview.jpeg"].contains(cover),
               item.assetRelativePath == path(item.id) else { throw WallpaperStorageError.invalidManagedPath }
         return storage.packagesURL.appendingPathComponent(directory(item.id), isDirectory: true)
@@ -97,7 +99,7 @@ fileprivate struct PackageFileStamp: Equatable, Sendable {
     }
 }
 
-struct StagedVideoPackage: Sendable {
+struct StagedWallpaperPackage: Sendable {
     let url: URL
     let identity: LocalDirectory.Identity
     let manifest: WallpaperPackage
@@ -137,7 +139,7 @@ struct StagedVideoPackage: Sendable {
     }
 }
 
-struct VideoPackageTransfer: Sendable {
+struct WallpaperPackageTransfer: Sendable {
     let storage: WallpaperStorage
     let appVersion: String
 
@@ -151,14 +153,14 @@ struct VideoPackageTransfer: Sendable {
         return try load(url)
     }
 
-    func stageImport(_ source: URL, expected: WallpaperPackage) async throws -> StagedVideoPackage {
+    func stageImport(_ source: URL, expected: WallpaperPackage) async throws -> StagedWallpaperPackage {
         try Task.checkCancellation()
+        guard expected.type == "video" || expected.type == "image" else { throw PackageTransferError.invalidPackage }
         guard try load(source) == expected else { throw PackageTransferError.changed }
         return try await stage(source: source, manifest: expected, parent: storage.packagesURL, raw: false)
     }
 
     func export(_ item: Wallpaper, to folder: URL) async throws -> URL {
-        guard item.type == .video else { throw PackageTransferError.unsupportedMovie }
         let access = folder.startAccessingSecurityScopedResource()
         defer { if access { folder.stopAccessingSecurityScopedResource() } }
         try Task.checkCancellation()
@@ -169,6 +171,8 @@ struct VideoPackageTransfer: Sendable {
             with: managed.pathComponents.map { $0.lowercased() }
         ), !destination.pathComponents.contains(where: { $0.lowercased().hasSuffix(".wallpaperstudio") })
         else { throw PackageTransferError.invalidDestination }
+
+        if item.type == .aurora { return try exportScene(item, to: folder) }
 
         let original: WallpaperPackage
         let source: URL
@@ -185,8 +189,8 @@ struct VideoPackageTransfer: Sendable {
             let digest = SHA256.hash(data: Data(item.id.uuidString.utf8))
             let key = digest.prefix(16).map { String(format: "%02x", $0) }.joined()
             original = WallpaperPackage(
-                schemaVersion: 1, id: "local.wallpaperstudio.w\(key)",
-                revision: 1, title: Self.exportTitle(item.title), author: "Unknown", type: "video",
+                schemaVersion: item.type == .image ? 2 : 1, id: "local.wallpaperstudio.w\(key)",
+                revision: 1, title: Self.exportTitle(item.title), author: "Unknown", type: item.type.rawValue,
                 entrypoint: file.lastPathComponent, preview: "preview.jpg",
                 tags: nil, minimumAppVersion: "0.1.0"
             )
@@ -201,6 +205,47 @@ struct VideoPackageTransfer: Sendable {
         }
     }
 
+    private func exportScene(_ item: Wallpaper, to folder: URL) throws -> URL {
+        let manifest: WallpaperPackage
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        if let original = item.scenePackage, item.auroraOverride == nil, item.localEdits.isEmpty {
+            manifest = original
+        } else {
+            // Each distinct local edition has its own identity and never impersonates a publisher update.
+            var local = WallpaperPackage(schemaVersion: 2, id: "", revision: 1,
+                title: Self.exportTitle(item.title), author: "Local variant", type: "aurora",
+                entrypoint: "", preview: "", tags: item.tags, minimumAppVersion: appVersion,
+                aurora: item.auroraSettings)
+            var identity = Data(item.id.uuidString.utf8)
+            identity.append(try encoder.encode(local))
+            let key = SHA256.hash(data: identity).prefix(16).map { String(format: "%02x", $0) }.joined()
+            local.id = "local.wallpaperstudio.s" + key
+            manifest = local
+        }
+        let bytes = try encoder.encode(manifest)
+        _ = try WallpaperPackage.validate(bytes, appVersion: appVersion)
+        let parent = try LocalDirectory.open(folder)
+        let name = ".ws-stage-" + UUID().uuidString + ".wallpaperstudio"
+        let destination = manifest.id + ".wallpaperstudio"
+        try parent.makeDirectory(name)
+        let stage = try parent.child(name)
+        let identity = LocalDirectory.Identity(try stage.info())
+        do {
+            try stage.write(bytes, to: "manifest.json")
+            guard try load(folder.appendingPathComponent(name)) == manifest,
+                  let entry = try parent.info(name), LocalDirectory.Identity(entry) == identity else {
+                throw PackageTransferError.changed
+            }
+            try Task.checkCancellation()
+            try parent.publish(name, as: destination)
+        } catch {
+            try parent.removeCopy(name, identity: identity, movie: "manifest.json", cover: "manifest.json")
+            throw error
+        }
+        return folder.appendingPathComponent(destination)
+    }
+
     private static func exportTitle(_ text: String) -> String {
         var result = ""
         for character in text.trimmingCharacters(in: .whitespacesAndNewlines) {
@@ -213,29 +258,40 @@ struct VideoPackageTransfer: Sendable {
 
     /// Copy approved assets only. The private snapshot is the input to both validators.
     private func stage(source: URL, manifest: WallpaperPackage, parent: URL,
-                       raw: Bool) async throws -> StagedVideoPackage {
+                       raw: Bool) async throws -> StagedWallpaperPackage {
         try Task.checkCancellation()
         let input = try LocalDirectory.open(source)
         let target = try LocalDirectory.open(parent)
         var normalized = manifest
         let ext = (manifest.entrypoint as NSString).pathExtension.lowercased()
-        normalized.entrypoint = "movie." + (["mp4", "mov", "m4v"].contains(ext) ? ext : "mp4")
+        if manifest.type == "image" {
+            guard ["png", "jpg", "jpeg", "heic", "heif"].contains(ext) else { throw PackageTransferError.invalidPackage }
+            normalized.entrypoint = "image." + ext
+        } else {
+            normalized.entrypoint = "movie." + (["mp4", "mov", "m4v"].contains(ext) ? ext : "mp4")
+        }
         normalized.preview = "preview." + (manifest.preview as NSString).pathExtension.lowercased()
         let name = ".ws-stage-\(UUID().uuidString).wallpaperstudio"
         let url = parent.appendingPathComponent(name, isDirectory: true)
         try target.makeDirectory(name)
         guard let entry = try target.info(name), entry.isFolder else { throw PackageTransferError.cleanup }
-        var copy = StagedVideoPackage(url: url, identity: .init(entry), manifest: normalized)
+        var copy = StagedWallpaperPackage(url: url, identity: .init(entry), manifest: normalized)
         do {
             let output = try target.child(name)
             guard LocalDirectory.Identity(try output.info()) == copy.identity,
                   entry.st_dev == (try target.info()).st_dev else { throw PackageTransferError.changed }
             try output.write(JSONEncoder().encode(normalized), to: "manifest.json")
             try input.copyFile(manifest.entrypoint, into: output, as: normalized.entrypoint,
-                               limit: WallpaperPackage.totalLimit)
-            let video = url.appendingPathComponent(normalized.entrypoint)
+                               limit: manifest.type == "image" ? Int64(StillImageDecoder.byteLimit) : WallpaperPackage.totalLimit)
+            let asset = url.appendingPathComponent(normalized.entrypoint)
             if raw {
-                let jpeg = try await VideoThumbnailGenerator().jpeg(from: video)
+                let jpeg: Data
+                if manifest.type == "image" {
+                    let image = try await StillImageDecoder.shared.decode(asset, maxSide: 1280)
+                    jpeg = try VideoThumbnailGenerator.encodeJPEG(image)
+                } else {
+                    jpeg = try await VideoThumbnailGenerator().jpeg(from: asset)
+                }
                 try output.write(jpeg, to: normalized.preview)
             } else {
                 try input.copyFile(manifest.preview, into: output, as: normalized.preview, limit: 8 * 1024 * 1024)
@@ -245,7 +301,7 @@ struct VideoPackageTransfer: Sendable {
             guard try WallpaperPackage.load(at: url, appVersion: appVersion) == normalized else {
                 throw PackageTransferError.changed
             }
-            try await VideoImportValidator().validate(video)
+            if manifest.type == "video" { try await VideoImportValidator().validate(asset) }
             try Task.checkCancellation()
             guard try copy.stamps() == observed else { throw PackageTransferError.changed }
             copy.validatedFiles = observed
@@ -253,7 +309,7 @@ struct VideoPackageTransfer: Sendable {
         } catch {
             try copy.discard()
             try Task.checkCancellation()
-            if raw && (error is PackageValidationError || error is VideoThumbnailError) {
+            if raw && manifest.type == "video" && (error is PackageValidationError || error is VideoThumbnailError) {
                 throw PackageTransferError.unsupportedMovie
             }
             if error is PackageValidationError {
@@ -264,7 +320,7 @@ struct VideoPackageTransfer: Sendable {
     }
 }
 
-extension VideoPackageTransfer {
+extension WallpaperPackageTransfer {
     func metadata(for item: Wallpaper) async throws -> WallpaperPackage {
         guard let receipt = item.package else { throw PackageTransferError.invalidPackage }
         let folder = try LocalDirectory.open(receipt.root(for: item, in: storage))

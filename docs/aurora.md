@@ -1,6 +1,6 @@
 # Checking Aurora on a Mac
 
-Build the WallpaperStudio scheme with the Metal toolchain installed. The app compiles the bundled `Aurora.metal` shader into its default library. Imported packages remain video-only.
+Build the WallpaperStudio scheme with the Metal toolchain installed. The app compiles the bundled `Aurora.metal` shader into its default library. Schema-2 packages can configure this bundled shader. See [native content](native-content.md).
 
 1. Start with a video on the desktop. Choose **Add Aurora**. Resize the inspector and move the window between displays with different backing scales. The gradient should fill the preview while the desktop video keeps playing.
 2. Apply Aurora to one display. Close the preview, then the window. On a second display, check that a video still loops and responds to Fill, Fit and Stretch. Reopen the library and switch the first display between video and Aurora.

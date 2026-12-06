@@ -18,9 +18,6 @@ actor ThumbnailCache {
 
     private func imageSource(_ url: URL) -> CGImageSource? {
         let folder = url.deletingLastPathComponent()
-        guard folder.pathExtension == "wallpaperstudio" else {
-            return CGImageSourceCreateWithURL(url as CFURL, nil)
-        }
         guard let bytes = try? LocalDirectory.open(folder).read(url.lastPathComponent, limit: 8 * 1024 * 1024)
         else { return nil }
         return CGImageSourceCreateWithData(bytes as CFData, nil)
@@ -31,6 +28,12 @@ actor ThumbnailCache {
         guard !Task.isCancelled,
               (try? WallpaperStorage.validateFile(url)) != nil,
               let source = imageSource(url),
+              CGImageSourceGetCount(source) == 1,
+              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = props[kCGImagePropertyPixelWidth] as? Int,
+              let height = props[kCGImagePropertyPixelHeight] as? Int,
+              (1...8192).contains(width), (1...8192).contains(height),
+              width * height <= 16_777_216,
               let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
                   kCGImageSourceCreateThumbnailFromImageAlways: true,
                   kCGImageSourceCreateThumbnailWithTransform: true,
@@ -49,6 +52,7 @@ extension EnvironmentValues {
 
 struct WallpaperThumbnailView: View {
     let thumbnailURL: URL?
+    var settings = AuroraSettings.defaults
 
     var body: some View {
         if let thumbnailURL {
@@ -57,8 +61,8 @@ struct WallpaperThumbnailView: View {
             // Gallery cells never create a GPU render loop.
             LinearGradient(colors: [
                 Color(red: 0.03, green: 0.06, blue: 0.16),
-                Color(red: 0.32, green: 0.20, blue: 0.66),
-                Color(red: 0.05, green: 0.60, blue: 0.56),
+                settings.violet.color.opacity(min(1, settings.intensity)),
+                settings.teal.color.opacity(min(1, settings.intensity)),
                 Color(red: 0.08, green: 0.04, blue: 0.19)
             ], startPoint: .topLeading, endPoint: .bottomTrailing)
             .aspectRatio(16.0 / 9, contentMode: .fit)
@@ -95,6 +99,7 @@ private struct FileThumbnail: View {
 
     private func load() async {
         let url = thumbnailURL
+        let revision = self.revision
         let image = await ThumbnailCache.shared.image(at: url, revision: revision)
         guard !Task.isCancelled else { return }
         loaded = image.map { (Request(url: url, revision: revision), $0) }

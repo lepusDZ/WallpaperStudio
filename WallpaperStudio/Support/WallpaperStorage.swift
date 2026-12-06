@@ -14,7 +14,7 @@ struct WallpaperStorage: Sendable {
     }
 
     func thumbnailURL(for item: Wallpaper) -> URL? {
-        guard item.type == .video else { return nil }
+        guard item.type != .aurora else { return nil }
         if let receipt = item.package, let folder = try? receipt.root(for: item, in: self) {
             return folder.appendingPathComponent(receipt.cover)
         }
@@ -55,7 +55,7 @@ struct WallpaperStorage: Sendable {
         }
     }
 
-    func importVideo(from sourceURL: URL, wallpaperID: UUID) async throws -> ImportedWallpaperAsset {
+    func importMedia(from sourceURL: URL, wallpaperID: UUID, byteLimit: Int64 = WallpaperPackage.totalLimit) async throws -> ImportedWallpaperAsset {
         try Task.checkCancellation()
         guard sourceURL.isFileURL, (sourceURL.host ?? "").isEmpty else { throw WallpaperImportError.unsupported }
         let access = sourceURL.startAccessingSecurityScopedResource()
@@ -69,7 +69,7 @@ struct WallpaperStorage: Sendable {
         guard try destination.info(name) == nil else { throw WallpaperStorageError.destinationAlreadyExists }
 
         let temporary = ".import-\(UUID().uuidString)"
-        try source.copyFile(sourceURL.lastPathComponent, into: destination, as: temporary, limit: .max)
+        try source.copyFile(sourceURL.lastPathComponent, into: destination, as: temporary, limit: byteLimit)
         do {
             try Task.checkCancellation()
             try destination.publish(temporary, as: name)
@@ -82,7 +82,7 @@ struct WallpaperStorage: Sendable {
     }
 
     func assetURL(for wallpaper: Wallpaper) throws -> URL {
-        guard wallpaper.type == .video else { throw WallpaperStorageError.invalidManagedPath }
+        guard wallpaper.type != .aurora else { throw WallpaperStorageError.invalidManagedPath }
         if let receipt = wallpaper.package {
             return try receipt.fileURL(for: wallpaper, in: self, preview: false)
         }
@@ -106,7 +106,7 @@ struct WallpaperStorage: Sendable {
     }
 
     func removeAsset(for wallpaper: Wallpaper) throws {
-        guard wallpaper.type == .video else { return }
+        guard wallpaper.type != .aurora else { return }
         if let receipt = wallpaper.package {
             try receipt.remove(for: wallpaper, in: self)
             return
@@ -133,7 +133,7 @@ enum WallpaperStorageError: LocalizedError {
             return "The library entry does not point to a managed file. Import a new copy."
 
         case .sourceMissing:
-            return "The selected video no longer exists."
+            return "The selected media file no longer exists."
 
         case .destinationAlreadyExists:
             return "A managed file already exists for this wallpaper ID."

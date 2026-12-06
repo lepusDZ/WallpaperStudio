@@ -83,6 +83,13 @@ final class LocalDirectory {
             }
             data.append(chunk)
         }
+        var after = stat()
+        guard fstat(file, &after) == 0, after.isSingleFile, after.st_size == current.st_size,
+              after.st_ctimespec.tv_sec == current.st_ctimespec.tv_sec,
+              after.st_ctimespec.tv_nsec == current.st_ctimespec.tv_nsec,
+              let named = try info(name), Identity(named) == Identity(after) else {
+            throw WallpaperStorageError.invalidManagedPath
+        }
         return data
     }
 

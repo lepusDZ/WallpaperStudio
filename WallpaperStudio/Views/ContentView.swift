@@ -10,6 +10,12 @@ struct LibrarySelection {
     }
 }
 
+private struct PreviewIdentity: Hashable {
+    let source: WallpaperSource
+    let customVideo: Bool
+    let loop: VideoAppearance.Loop?
+}
+
 struct ContentView: View {
     @ObservedObject var engine: WallpaperEngine
     @ObservedObject var library: WallpaperLibrary
@@ -26,6 +32,7 @@ struct ContentView: View {
     let thumbnailURL: (Wallpaper) -> URL?
     let assetURL: (Wallpaper) throws -> URL
 
+    @State private var sceneDraft: AuroraSettings?
     @State private var selection = LibrarySelection()
     @State private var query = ""
     @State private var sortByName = false
@@ -66,12 +73,10 @@ struct ContentView: View {
                 Button("Cancel Transfer", systemImage: "xmark.circle") { task.cancel() }
             } else if !library.wallpapers.isEmpty {
                 Menu("Add Wallpaper", systemImage: "plus") {
-                    Button("Import Video…", action: onImport)
+                    Button("Import Media…", action: onImport)
                     Button("Import Package…", action: onImportPackage)
-                    if !library.wallpapers.contains(where: { $0.type == .aurora }) {
-                        Divider()
-                        Button("Add Aurora", action: addAurora)
-                    }
+                    Divider()
+                    Button("Add Aurora Variant", action: addAurora)
                 }
             }
             SettingsLink { Label("Settings", systemImage: "gearshape") }
@@ -81,8 +86,12 @@ struct ContentView: View {
         .onChange(of: items.map(\.id), initial: true) { _, ids in
             if !ids.contains(where: { $0 == selection.wallpaperID }) { selection.select(ids.first) }
         }
+        .onChange(of: selection.wallpaperID) { _, _ in sceneDraft = nil }
         .onChange(of: showInspector) { _, visible in
-            if !visible { selection.previewID = nil }
+            if !visible {
+                selection.previewID = nil
+                sceneDraft = nil
+            }
         }
         .onDisappear { selection.previewID = nil }
         .sheet(item: $library.importReport) { ImportSummary(report: $0) }
@@ -107,7 +116,7 @@ struct ContentView: View {
             if wallpaper.type == .aurora {
                 Text("This clears its display assignments. You can add Aurora again at any time.")
             } else {
-                Text("This removes the managed copy and clears its display assignments. Your original video is kept.")
+                Text("This removes the managed copy and clears its display assignments. Your original media is kept.")
             }
         }
         .environment(\.thumbnailRevision, library.thumbnailRevision)
@@ -139,7 +148,7 @@ struct ContentView: View {
                 } actions: {
                     VStack(spacing: 10) {
                         HStack {
-                            Button("Import Video…", action: onImport)
+                            Button("Import Media…", action: onImport)
                             Button("Import Package…", action: onImportPackage)
                         }
                         Button("Add Aurora", action: addAurora)
@@ -195,16 +204,16 @@ struct ContentView: View {
     @ViewBuilder
     private func fileActions(_ wallpaper: Wallpaper) -> some View {
         let missing = library.missingAssetIDs.contains(wallpaper.id)
-        Button(wallpaper.package == nil ? "Rename…" : "Edit Details…") { editing = wallpaper }
+        Button(wallpaper.contentID == nil ? "Rename…" : "Edit Details…") { editing = wallpaper }
         Button(wallpaper.isFavorite ? "Remove from Favorites" : "Add to Favorites") { toggleFavorite(wallpaper) }
-        if wallpaper.type == .video {
+        if wallpaper.type != .aurora {
             Divider()
             Button("Show in Finder") { onReveal(wallpaper) }.disabled(missing)
-            if wallpaper.package == nil {
+            if wallpaper.type == .video && wallpaper.package == nil {
                 Button("Duplicate") { onDuplicate(wallpaper) }.disabled(missing || library.transferTask != nil)
             }
-            Button("Export Package…") { onExport(wallpaper) }.disabled(missing || library.transferTask != nil)
         }
+        Button("Export Package…") { onExport(wallpaper) }.disabled(missing || library.transferTask != nil)
         Divider()
         Button("Remove from Library…", role: .destructive) { pendingRemoval = wallpaper }
     }
@@ -223,15 +232,17 @@ struct ContentView: View {
                    let source = try? WallpaperSource(wallpaper, assetURL: assetURL) {
                     Color.black.aspectRatio(16.0 / 9, contentMode: .fit)
                         .overlay {
-                            WallpaperPreview(source: source, policy: engine.previewPolicy) { selection.previewID = nil }
-                                .id(source)
+                            WallpaperPreview(source: source, videoAppearance: wallpaper.videoAppearance,
+                                             scaling: wallpaper.scalingMode, auroraSettings: sceneDraft ?? wallpaper.auroraSettings, policy: engine.previewPolicy) { selection.previewID = nil }
+                                .id(PreviewIdentity(source: source, customVideo: wallpaper.videoOverride != nil,
+                                                    loop: wallpaper.videoAppearance.loop))
                         }
                     Button("Close Preview") { selection.previewID = nil }
                 } else {
                     Button {
                         selection.previewID = wallpaper.id
                     } label: {
-                        WallpaperThumbnailView(thumbnailURL: thumbnailURL(wallpaper))
+                        WallpaperThumbnailView(thumbnailURL: thumbnailURL(wallpaper), settings: wallpaper.auroraSettings)
                             .clipShape(.rect(cornerRadius: 6))
                             .overlay {
                                 Image(systemName: "play.fill").foregroundStyle(.white)
@@ -268,10 +279,23 @@ struct ContentView: View {
                     .font(.subheadline).foregroundStyle(.secondary)
                 applyControl(wallpaper).disabled(missing)
                 if missing {
-                    Label("Video file missing. Restore the managed file or import a new copy.",
+                    Label("Media file missing. Restore the managed file or import a new copy.",
                           systemImage: "exclamationmark.triangle")
                 }
-                if wallpaper.type == .video {
+                if wallpaper.type == .aurora {
+                    if let scene = wallpaper.scenePackage {
+                        LabeledContent("Package", value: scene.id)
+                        LabeledContent("Revision", value: String(scene.revision))
+                    }
+                    AuroraControls(item: wallpaper, preview: { sceneDraft = $0 }) { settings in
+                        do {
+                            engine.updateWallpaper(try library.updateAurora(settings, for: wallpaper.id))
+                            sceneDraft = nil
+                        }
+                        catch { editError = error.localizedDescription }
+                    }
+                    .id(wallpaper.id)
+                } else {
                     Divider()
                     Text("Appearance").font(.headline)
                     Picker("Scaling", selection: Binding(get: { wallpaper.scalingMode }, set: {
@@ -285,6 +309,17 @@ struct ContentView: View {
                     Text("Applied to").font(.subheadline).foregroundStyle(.secondary)
                     ForEach(displays) { display in
                         Label(display.name, systemImage: "checkmark")
+                        if wallpaper.type == .aurora {
+                            DisclosureGroup("Appearance on " + display.name) {
+                                let override = library.assignments.first {
+                                    $0.wallpaperID == wallpaper.id && $0.displayIdentity.persistentID == display.id.rawValue
+                                }?.auroraOverride
+                                AuroraControls(settings: override ?? wallpaper.auroraSettings,
+                                               resetEnabled: override != nil, resetTitle: "Use Library Appearance",
+                                               save: { saveOverride($0, wallpaper: wallpaper, display: display.id) },
+                                               reset: { saveOverride(nil, wallpaper: wallpaper, display: display.id) })
+                            }
+                        }
                         if let error = engine.playbackErrors[display.id] {
                             Label(error, systemImage: "exclamationmark.triangle").font(.caption)
                         }
@@ -292,6 +327,10 @@ struct ContentView: View {
                 }
                 if wallpaper.type == .video {
                     Divider()
+                    VideoControls(item: wallpaper, assetURL: assetURL) { appearance in
+                        engine.updateWallpaper(try library.updateVideoAppearance(appearance, for: wallpaper.id))
+                    }
+                    .id(wallpaper.id)
                     WallpaperDetails(item: wallpaper, assetURL: { try? assetURL($0) })
                         .id(wallpaper.assetRelativePath)
                 }
@@ -299,6 +338,13 @@ struct ContentView: View {
             .padding()
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+
+    private func saveOverride(_ settings: AuroraSettings?, wallpaper: Wallpaper, display: DisplayID) {
+        do {
+            try library.updateAuroraOverride(settings, wallpaperID: wallpaper.id, displayID: display)
+            engine.updateWallpaper(wallpaper)
+        } catch { editError = error.localizedDescription }
     }
 
     @ViewBuilder
@@ -350,7 +396,7 @@ struct ContentView: View {
                     let wallpaper = engine.wallpaperAssignments[display.id].flatMap { library.wallpaper(withID: $0.id) }
                     HStack(spacing: 12) {
                         if let wallpaper {
-                            WallpaperThumbnailView(thumbnailURL: thumbnailURL(wallpaper))
+                            WallpaperThumbnailView(thumbnailURL: thumbnailURL(wallpaper), settings: wallpaper.auroraSettings)
                                 .frame(width: 72).clipShape(.rect(cornerRadius: 4))
                         } else {
                             Image(systemName: "display").frame(width: 72)

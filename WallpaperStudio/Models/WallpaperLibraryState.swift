@@ -38,6 +38,7 @@ struct DisplayIdentity: Codable, Equatable, Hashable, Sendable {
 
 struct WallpaperDisplayAssignment: Codable, Equatable, Hashable, Sendable {
     var displayIdentity: DisplayIdentity
+    var auroraOverride: AuroraSettings?
     let wallpaperID: UUID
 
     init(
@@ -61,6 +62,7 @@ struct WallpaperDisplayAssignment: Codable, Equatable, Hashable, Sendable {
             forKey: .displayIdentity
         )
 
+        try container.encodeIfPresent(auroraOverride, forKey: .auroraOverride)
         try container.encode(
             wallpaperID,
             forKey: .wallpaperID
@@ -75,6 +77,8 @@ struct WallpaperDisplayAssignment: Codable, Equatable, Hashable, Sendable {
                 keyedBy: CodingKeys.self
             )
 
+        let settings = try container.decodeIfPresent(AuroraSettings.self, forKey: .auroraOverride)
+        auroraOverride = settings?.isValid == true ? settings : nil
         wallpaperID = try container.decode(
             UUID.self,
             forKey: .wallpaperID
@@ -104,12 +108,13 @@ struct WallpaperDisplayAssignment: Codable, Equatable, Hashable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case displayIdentity
         case displayID
+        case auroraOverride
         case wallpaperID
     }
 }
 
 struct WallpaperLibraryState: Codable, Equatable, Sendable {
-    static let currentSchemaVersion = 2
+    static let currentSchemaVersion = 3
     static let quickLimit = 6
 
     var schemaVersion: Int
@@ -141,7 +146,7 @@ struct WallpaperLibraryState: Codable, Equatable, Sendable {
         return wallpapers.filter { item in
             guard !favoritesOnly || item.isFavorite else { return false }
             guard !search.isEmpty else { return true }
-            let fields = [item.title, item.originalFilename, item.author ?? "", item.package?.contentID ?? ""]
+            let fields = [item.title, item.originalFilename, item.author ?? "", item.contentID ?? ""]
             return (fields + item.tags).contains { $0.localizedStandardContains(search) }
         }.sorted { lhs, rhs in
             if sortByName {

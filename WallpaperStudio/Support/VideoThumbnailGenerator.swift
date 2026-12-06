@@ -72,7 +72,7 @@ struct VideoThumbnailGenerator: Sendable {
         )
     }
 
-    private static func encodeJPEG(_ image: CGImage) throws -> Data {
+    static func encodeJPEG(_ image: CGImage) throws -> Data {
         let data = NSMutableData()
 
         guard let destination =

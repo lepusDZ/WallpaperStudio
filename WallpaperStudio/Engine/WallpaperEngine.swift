@@ -95,11 +95,22 @@ final class WallpaperEngine: ObservableObject {
     ) -> Bool {
         guard displays.contains(where: { $0.id == displayID }) else { return false }
 
-        if let current = wallpaperAssignments[displayID], current.hasSameMedia(as: wallpaper) {
+        var wallpaper = wallpaper
+        if wallpaper.type == .aurora, let override = displayAuroraOverride?(wallpaper.id, displayID) {
+            wallpaper.auroraOverride = override
+        }
+        if let current = wallpaperAssignments[displayID], current.hasSameMedia(as: wallpaper),
+           current.videoAppearance.loop == wallpaper.videoAppearance.loop {
             if current != wallpaper {
                 wallpaperAssignments[displayID] = wallpaper
                 if current.scalingMode != wallpaper.scalingMode {
                     displaySessions[displayID]?.setScalingMode(wallpaper.scalingMode)
+                }
+                if current.videoAppearance != wallpaper.videoAppearance {
+                    displaySessions[displayID]?.setVideoAppearance(wallpaper.videoAppearance)
+                }
+                if current.auroraSettings != wallpaper.auroraSettings {
+                    displaySessions[displayID]?.setAuroraSettings(wallpaper.auroraSettings)
                 }
             }
             if retryFailure, playbackErrors[displayID] != nil {
@@ -129,6 +140,8 @@ final class WallpaperEngine: ObservableObject {
     func hasSession(for display: DisplayID, wallpaperID: UUID) -> Bool {
         wallpaperAssignments[display]?.id == wallpaperID && displaySessions[display] != nil && playbackErrors[display] == nil
     }
+
+    var displayAuroraOverride: ((UUID, DisplayID) -> AuroraSettings?)?
 
     func updateWallpaper(_ wallpaper: Wallpaper) {
         for (display, item) in wallpaperAssignments where item.id == wallpaper.id {
@@ -496,6 +509,8 @@ final class WallpaperEngine: ObservableObject {
                 guard let self, let session, self.displaySessions[display.id] === session else { return }
                 self.recordFailure(message, display: display)
             }
+            if wallpaper.type == .video { session.setVideoAppearance(wallpaper.videoAppearance) }
+            if wallpaper.type == .aurora { session.setAuroraSettings(wallpaper.auroraSettings) }
             session.show()
             session.apply(policy(for: display.id, enabled: globalPlaybackEnabled))
 
