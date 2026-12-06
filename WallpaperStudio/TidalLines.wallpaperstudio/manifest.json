@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 3, "type": "web", "id": "studio.wallpaper.tidal-lines",
+  "title": "Tidal Lines", "author": "Wallpaper Studio", "revision": 1,
+  "entrypoint": "index.html", "preview": "preview.png", "minimumAppVersion": "0.1.0",
+  "tags": ["canvas", "waves"],
+  "web": {
+    "assets": {"art/tide.js": "art/tide.js", "art/tide.css": "art/tide.css"},
+    "defaults": {"tempo": 2, "warm": false}
+  }
+}

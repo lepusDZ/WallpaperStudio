@@ -1,3 +1,5 @@
+import Darwin
+import WebKit
 import AVKit
 import MetalKit
 import Testing
@@ -199,5 +201,115 @@ struct RendererTests {
         try library.removeFiles(for: library.remove(wallpaperID: item.id), in: storage)
         #expect(try Data(contentsOf: sentinel) == Data([7]))
         #expect(library.wallpapers.map(\.id) == [again.id])
+    }
+}
+
+extension RendererTests {
+    @Test
+    func webDemoUsesRelativeAssetsAndReleasesEachSuspendedView() async throws {
+        let desktop = try WebWallpaperRenderer(frame: frame)
+        let preview = try WebWallpaperRenderer(frame: frame)
+        defer { desktop.stop(); preview.stop() }
+        desktop.setProperties(.init(tempo: 4, warm: true))
+        desktop.apply(.reduced(.fps15))
+        preview.apply(.active(.fps30))
+
+        func waitForState(_ renderer: WebWallpaperRenderer, expected: Int) async throws -> WKWebView {
+            let clock = ContinuousClock()
+            let deadline = clock.now.advanced(by: .seconds(10))
+            while clock.now < deadline {
+                if let web = renderer.browser,
+                   let state = try? await web.evaluateJavaScript("typeof state === 'object' && state.tempo"),
+                   let value = state as? NSNumber, value.intValue == expected { return web }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            throw URLError(.timedOut)
+        }
+
+        let first = try await waitForState(desktop, expected: 4)
+        let other = try await waitForState(preview, expected: 2)
+        #expect(first !== other && !first.configuration.websiteDataStore.isPersistent)
+        let color = try await first.evaluateJavaScript("getComputedStyle(document.body).backgroundColor") as? String
+        #expect(color == "rgb(16, 29, 48)")
+        try await verifyLoopbackRequestsAreBlocked(in: first)
+        desktop.setProperties(.init(tempo: 1, warm: false))
+        let edited = try await waitForState(desktop, expected: 1)
+        #expect(edited === first)
+        desktop.apply(.paused)
+        #expect(desktop.browser == nil && first.superview == nil && preview.browser === other)
+        desktop.apply(.active(.fps30))
+        let resumed = try await waitForState(desktop, expected: 1)
+        #expect(resumed !== first)
+        desktop.webViewWebContentProcessDidTerminate(resumed)
+        let recovered = try await waitForState(desktop, expected: 1)
+        desktop.webViewWebContentProcessDidTerminate(recovered)
+        #expect(desktop.browser == nil)
+    }
+}
+
+private extension RendererTests {
+    /// Observe actual TCP connection attempts, including requests whose response is hidden by CORS.
+    func verifyLoopbackRequestsAreBlocked(in web: WKWebView) async throws {
+        let listener = socket(AF_INET, SOCK_STREAM, 0)
+        guard listener >= 0 else { throw POSIXError(.EIO) }
+        defer { close(listener) }
+        var address = sockaddr_in()
+        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        var size = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let bound = withUnsafeMutablePointer(to: &address) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { addr in
+                bind(listener, addr, size) == 0 && listen(listener, 16) == 0 &&
+                    getsockname(listener, addr, &size) == 0
+            }
+        }
+        guard bound, fcntl(listener, F_SETFL, O_NONBLOCK) == 0 else { throw POSIXError(.EIO) }
+        let endpoint = "http://127.0.0.1:" + String(UInt16(bigEndian: address.sin_port))
+        let probe = """
+        fetch(base + '/fetch').catch(() => {});
+        const xhr = new XMLHttpRequest(); xhr.open('GET', base + '/xhr'); xhr.send();
+        const image = new Image(); image.src = base + '/image'; document.body.append(image);
+        const link = document.createElement('link'); link.rel = 'stylesheet'; link.href = base + '/style';
+        document.head.append(link);
+        const frame = document.createElement('iframe'); frame.src = base + '/frame'; document.body.append(frame);
+        try { new Worker(base + '/worker'); } catch {}
+        try { new WebSocket(base.replace('http:', 'ws:') + '/socket'); } catch {}
+        return true;
+        """
+        _ = try await web.callAsyncJavaScript(probe, arguments: ["base": endpoint], in: nil, contentWorld: .page)
+        try await Task.sleep(for: .milliseconds(750))
+        let client = accept(listener, nil, nil)
+        if client >= 0 {
+            close(client)
+            Issue.record("A local web wallpaper opened a connection to the loopback observer")
+        } else {
+            #expect(errno == EAGAIN || errno == EWOULDBLOCK)
+        }
+        #expect(web.url == WebResources.entry)
+    }
+}
+
+private final class CancelledResourceTask: NSObject, WKURLSchemeTask {
+    let request = URLRequest(url: WebResources.entry)
+    var cancel: (() -> Void)?
+    var events: [String] = []
+    func didReceive(_ response: URLResponse) { events.append("response"); cancel?() }
+    func didReceive(_ data: Data) { events.append("data") }
+    func didFinish() { events.append("finish") }
+    func didFailWithError(_ error: Error) { events.append("error") }
+}
+
+extension RendererTests {
+    @Test
+    func cancelledSchemeTaskReceivesNoLaterCallbacks() throws {
+        let web = WKWebView(frame: frame, configuration: WKWebViewConfiguration())
+        let handler = try WebSchemeHandler(WebResources())
+        let task = CancelledResourceTask()
+        task.cancel = { [weak task] in
+            if let task { handler.webView(web, stop: task) }
+        }
+        handler.webView(web, start: task)
+        #expect(task.events == ["response"])
     }
 }

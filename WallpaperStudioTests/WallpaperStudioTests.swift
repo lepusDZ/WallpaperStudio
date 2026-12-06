@@ -1589,7 +1589,7 @@ extension WallpaperStudioTests {
     func packageSchemaIdentityAndVersionRules() throws {
         let cases: [(String, String, PackageError)] = [
             ("{", "!", .invalidManifest),
-            ("\"schemaVersion\": 1", "\"schemaVersion\": 3", .unsupportedSchema),
+            ("\"schemaVersion\": 1", "\"schemaVersion\": 4", .unsupportedSchema),
             ("\"revision\": 1", "\"revision\": 0", .invalidMetadata),
             ("org.example.lake", "org..lake", .invalidID),
             ("org.example.lake", "org.-lake", .invalidID),
@@ -2338,5 +2338,100 @@ extension WallpaperStudioTests {
         try file.close()
         await #expect(throws: StillImageError.self) { try await WallpaperImport.kind(of: url) }
         #expect(try LocalDirectory.open(storage.libraryURL).names(limit: 0).isEmpty)
+    }
+}
+
+extension WallpaperStudioTests {
+    @Test
+    func webFolderTransferPreservesVirtualNamesAndNeverExecutesAnImportedPage() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let storage = WallpaperStorage(rootURL: root.appendingPathComponent("managed"))
+        try storage.prepareDirectories()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appendingPathComponent("copy.wallpaperstudio")
+        try FileManager.default.copyItem(at: #require(WebContent.demoURL), to: source)
+        let library = WallpaperLibrary(persistence: .init(metadataURL: storage.metadataURL))
+        let transfer = WallpaperPackageTransfer(storage: storage, appVersion: "0.1.0")
+        let item = try await library.importPackage(from: source, using: transfer, approveUpdate: { _, _ in false })
+        #expect(item.bundledWebDemo == false)
+        let cover = try #require(storage.thumbnailURL(for: item))
+        #expect(try WallpaperSource(item, assetURL: storage.assetURL(for:)) == .image(cover))
+        let exported = try await transfer.export(item, to: root)
+        let manifest = try await transfer.inspect(exported)
+        let script = try #require(manifest.web?.assets["art/tide.js"])
+        #expect(try Data(contentsOf: exported.appendingPathComponent(script)) ==
+                Data(contentsOf: source.appendingPathComponent("art/tide.js")))
+        let builtin = try await library.importPackage(from: #require(WebContent.demoURL), using: transfer,
+                                                      approveUpdate: { _, _ in false })
+        #expect(builtin.id != item.id && builtin.bundledWebDemo == true)
+        #expect(try WallpaperSource(builtin, assetURL: storage.assetURL(for:)) == .bundledWebDemo)
+        try library.removeFiles(for: library.remove(wallpaperID: builtin.id), in: storage)
+        try library.removeFiles(for: library.remove(wallpaperID: item.id), in: storage)
+        #expect(try LocalDirectory.open(storage.packagesURL).names(limit: 0).isEmpty)
+        #expect(FileManager.default.fileExists(atPath: source.path))
+    }
+
+    @Test
+    func webImportRejectsLinksExtraFilesAndOversizedAssetsBeforeCommit() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let storage = WallpaperStorage(rootURL: root.appendingPathComponent("managed"))
+        try storage.prepareDirectories()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fm = FileManager.default
+        let transfer = WallpaperPackageTransfer(storage: storage, appVersion: "0.1.0")
+        let library = WallpaperLibrary(persistence: .init(metadataURL: storage.metadataURL))
+        let bundled = try #require(WebContent.demoURL)
+        for kind in ["link", "hardlink", "extra", "oversize"] {
+            let folder = root.appendingPathComponent(kind + ".wallpaperstudio")
+            try fm.copyItem(at: bundled, to: folder)
+            let script = folder.appendingPathComponent("art/tide.js")
+            switch kind {
+            case "link", "hardlink":
+                try fm.removeItem(at: script)
+                let target = bundled.appendingPathComponent("art/tide.js")
+                if kind == "link" { try fm.createSymbolicLink(at: script, withDestinationURL: target) }
+                else {
+                    let external = root.appendingPathComponent("outside.js")
+                    try Data("void 0".utf8).write(to: external)
+                    try fm.linkItem(at: external, to: script)
+                }
+            case "extra": try Data([1]).write(to: folder.appendingPathComponent("extra.bin"))
+            default:
+                let file = try FileHandle(forWritingTo: script)
+                try file.truncate(atOffset: UInt64(WebContent.assetBytes + 1))
+                try file.close()
+            }
+            await #expect(throws: PackageTransferError.invalidPackage) {
+                try await library.importPackage(from: folder, using: transfer, approveUpdate: { _, _ in true })
+            }
+            #expect(library.wallpapers.isEmpty)
+            #expect(try LocalDirectory.open(storage.packagesURL).names(limit: 0).isEmpty)
+        }
+    }
+
+    @Test
+    func webResourceNamesAndRangesAreBounded() throws {
+        for name in ["../asset.js", "/asset.js", "art/%2e%2e/a.js", "art//a.js", "Art/a.js",
+                     "art/a.js?x=1", "art/a.js#fragment", "a/b/c/d/e.js", "art/a\\b.js"] {
+            #expect(!WebContent.validName(name))
+        }
+        let resources = try WebResources()
+        let url = try #require(URL(string: "ws-local://demo/art/tide.js"))
+        var request = URLRequest(url: url)
+        let (_, full) = try resources.response(for: request)
+        request.setValue("bytes=2-6", forHTTPHeaderField: "Range")
+        let (response, slice) = try resources.response(for: request)
+        #expect(response.statusCode == 206 && slice == full.subdata(in: 2..<7))
+        request.httpMethod = "HEAD"
+        #expect(try resources.response(for: request).1.isEmpty)
+        for invalid in ["bytes=20-1", "bytes=8-9,12-13", "bytes=-0", "bytes=9999999999999999999999-"] {
+            request.setValue(invalid, forHTTPHeaderField: "Range")
+            #expect(try resources.response(for: request).0.statusCode == 416)
+        }
+        for address in ["https://example.invalid/", "file:///tmp/index.html", "ws-local://other/art/tide.js",
+                        "ws-local://demo/art/tide.js?x=1"] {
+            let bad = try #require(URL(string: address))
+            #expect(throws: URLError.self) { try resources.response(for: URLRequest(url: bad)) }
+        }
     }
 }

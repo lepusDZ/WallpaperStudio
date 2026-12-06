@@ -10,12 +10,18 @@ protocol WallpaperRenderer: AnyObject {
 }
 
 enum WallpaperSource: Hashable, Sendable {
+    case bundledWebDemo
     case image(URL)
     case video(URL)
     case aurora
 
     init(_ item: Wallpaper, assetURL: (Wallpaper) throws -> URL) rethrows {
         switch item.type {
+        case .web:
+            let entry = try assetURL(item)
+            // Even forged library metadata can only select app-owned code. No installed HTML reaches WebKit.
+            self = item.bundledWebDemo == true ? .bundledWebDemo :
+                .image(entry.deletingLastPathComponent().appendingPathComponent("preview.png"))
         case .image: self = .image(try assetURL(item))
         case .video:
             self = .video(try assetURL(item))
@@ -28,6 +34,7 @@ enum WallpaperSource: Hashable, Sendable {
     func makeRenderer(for role: WallpaperSurface.Role, frame: CGRect,
                       scaling: WallpaperScalingMode) throws -> any WallpaperRenderer {
         switch self {
+        case .bundledWebDemo: return try WebWallpaperRenderer(frame: frame)
         case .image(let url): return StillImageRenderer(url: url, frame: frame, scaling: scaling)
         case .video(let url):
             guard FileManager.default.isReadableFile(atPath: url.path) else { throw VideoImportError.fileNotFound }
@@ -87,6 +94,10 @@ class WallpaperSurface: NSView {
 
     func setScalingMode(_ mode: WallpaperScalingMode) {
         renderer?.setScalingMode(mode)
+    }
+
+    func setWebProperties(_ properties: WebProperties) {
+        (renderer as? WebWallpaperRenderer)?.setProperties(properties)
     }
 
     func setVideoAppearance(_ appearance: VideoAppearance) {

@@ -83,6 +83,7 @@ struct WallpaperStorage: Sendable {
 
     func assetURL(for wallpaper: Wallpaper) throws -> URL {
         guard wallpaper.type != .aurora else { throw WallpaperStorageError.invalidManagedPath }
+        if wallpaper.type == .web && wallpaper.package == nil { throw WallpaperStorageError.invalidManagedPath }
         if let receipt = wallpaper.package {
             return try receipt.fileURL(for: wallpaper, in: self, preview: false)
         }

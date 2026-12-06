@@ -22,6 +22,8 @@ struct WallpaperPackage: Codable, Hashable, Sendable {
 
     var aurora: AuroraSettings? = nil
 
+    var web: WebContent? = nil
+
     private typealias Failure = PackageValidationError
     static let manifestLimit = 64 * 1024
     private static let previewLimit = 8 * 1024 * 1024
@@ -36,7 +38,7 @@ struct WallpaperPackage: Codable, Hashable, Sendable {
               let header = try? decoder.decode(Header.self, from: data) else {
             throw Failure.invalidManifest
         }
-        guard [1, 2].contains(header.schemaVersion) else { throw Failure.unsupportedSchema }
+        guard [1, 2, 3].contains(header.schemaVersion) else { throw Failure.unsupportedSchema }
         guard let package = try? decoder.decode(Self.self, from: data) else {
             throw Failure.invalidManifest
         }
@@ -62,6 +64,15 @@ struct WallpaperPackage: Codable, Hashable, Sendable {
         let current = try version(appVersion)
         let minimum = try version(package.minimumAppVersion)
         guard !current.lexicographicallyPrecedes(minimum) else { throw Failure.newerAppRequired }
+        if package.schemaVersion == 3 {
+            guard package.type == "web", let web = package.web, package.aurora == nil,
+                  package.entrypoint == "index.html", package.preview == "preview.png" else {
+                throw Failure.invalidManifest
+            }
+            try web.validate()
+            return package
+        }
+        guard package.web == nil else { throw Failure.invalidManifest }
         if package.schemaVersion == 2 && package.type == "aurora" {
             guard package.entrypoint.isEmpty, package.preview.isEmpty,
                   package.aurora?.isValid == true else { throw Failure.invalidManifest }
@@ -126,7 +137,24 @@ struct WallpaperPackage: Codable, Hashable, Sendable {
             }
             try package.checkTree(root)
             try Task.checkCancellation()
-            if package.type == "image" {
+            if let web = package.web {
+                for path in [package.entrypoint] + Array(web.assets.values) {
+                    try Task.checkCancellation()
+                    let ext = (path as NSString).pathExtension
+                    if ["html", "js", "css"].contains(ext) {
+                        let bytes = try read(path, in: root, limit: 512 * 1024)
+                        guard !bytes.contains(0), String(data: bytes, encoding: .utf8) != nil else {
+                            throw Failure.invalidTree
+                        }
+                    } else if ["jpg", "png"].contains(ext) {
+                        let bytes = try read(path, in: root, limit: WebContent.assetBytes)
+                        _ = try StillImageDecoder.decode(bytes, maxSide: 256, expectedExtension: ext)
+                    } else if ext == "mp4" {
+                        let prefix = try read(path, in: root, limit: 4097, prefixOnly: true)
+                        guard validVideo(prefix) else { throw Failure.invalidVideo }
+                    }
+                }
+            } else if package.type == "image" {
                 let data = try read(package.entrypoint, in: root, limit: StillImageDecoder.byteLimit)
                 _ = try StillImageDecoder.decode(data, maxSide: 1280, expectedExtension: package.videoExtension)
             } else {
@@ -154,8 +182,9 @@ struct WallpaperPackage: Codable, Hashable, Sendable {
 
     private func checkTree(_ root: LocalDirectory) throws {
         let device = try root.info().st_dev
-        var remaining = Self.totalLimit
+        var remaining = web == nil ? Self.totalLimit : Int64(WebContent.totalBytes)
         var files: Set<String> = ["manifest.json", entrypoint, preview]
+        if let web { files.formUnion(web.assets.values) }
         var folders = Set<String>()
         for path in files {
             var prefix = ""
@@ -181,6 +210,7 @@ struct WallpaperPackage: Codable, Hashable, Sendable {
                 } else {
                     guard files.remove(path) != nil, item.isSingleFile,
                           item.st_size > 0, item.st_size <= remaining else { throw Failure.invalidTree }
+                    if web != nil && item.st_size > WebContent.assetBytes { throw Failure.invalidTree }
                     remaining -= item.st_size
                     if path == preview && item.st_size > Self.previewLimit { throw Failure.invalidPreview }
                     if path == entrypoint && type == "image" && item.st_size > StillImageDecoder.byteLimit { throw Failure.invalidTree }

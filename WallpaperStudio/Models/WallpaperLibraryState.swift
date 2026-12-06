@@ -114,7 +114,7 @@ struct WallpaperDisplayAssignment: Codable, Equatable, Hashable, Sendable {
 }
 
 struct WallpaperLibraryState: Codable, Equatable, Sendable {
-    static let currentSchemaVersion = 3
+    static let currentSchemaVersion = 4
     static let quickLimit = 6
 
     var schemaVersion: Int

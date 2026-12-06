@@ -77,6 +77,7 @@ struct ContentView: View {
                     Button("Import Package…", action: onImportPackage)
                     Divider()
                     Button("Add Aurora Variant", action: addAurora)
+                    Button("Add Tidal Lines", action: addWebDemo)
                 }
             }
             SettingsLink { Label("Settings", systemImage: "gearshape") }
@@ -152,6 +153,7 @@ struct ContentView: View {
                             Button("Import Package…", action: onImportPackage)
                         }
                         Button("Add Aurora", action: addAurora)
+                        Button("Add Tidal Lines", action: addWebDemo)
                     }
                     .disabled(library.transferTask != nil)
                 }
@@ -183,6 +185,25 @@ struct ContentView: View {
             }
         }
         .frame(minWidth: 370, maxWidth: .infinity, minHeight: 360, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private func addWebDemo() {
+        if let demo = library.wallpapers.first(where: { $0.bundledWebDemo == true }) {
+            query = ""
+            favoritesOnly = false
+            selection.select(demo.id)
+            selection.previewID = demo.id
+            showInspector = true
+        } else if let url = WebContent.demoURL {
+            onDropFiles([url])
+        } else {
+            editError = "The bundled Tidal Lines package is missing."
+        }
+    }
+
+    private func setWebProperties(_ value: WebProperties, for id: UUID) {
+        do { engine.updateWallpaper(try library.updateWebProperties(value, for: id)) }
+        catch { editError = error.localizedDescription }
     }
 
     private func addAurora() {
@@ -232,7 +253,7 @@ struct ContentView: View {
                    let source = try? WallpaperSource(wallpaper, assetURL: assetURL) {
                     Color.black.aspectRatio(16.0 / 9, contentMode: .fit)
                         .overlay {
-                            WallpaperPreview(source: source, videoAppearance: wallpaper.videoAppearance,
+                            WallpaperPreview(source: source, webProperties: wallpaper.webProperties, videoAppearance: wallpaper.videoAppearance,
                                              scaling: wallpaper.scalingMode, auroraSettings: sceneDraft ?? wallpaper.auroraSettings, policy: engine.previewPolicy) { selection.previewID = nil }
                                 .id(PreviewIdentity(source: source, customVideo: wallpaper.videoOverride != nil,
                                                     loop: wallpaper.videoAppearance.loop))
@@ -295,7 +316,22 @@ struct ContentView: View {
                         catch { editError = error.localizedDescription }
                     }
                     .id(wallpaper.id)
+                } else if wallpaper.bundledWebDemo == true && wallpaper.type == .web {
+                    let properties = wallpaper.webProperties
+                    Stepper("Tempo: \(properties.tempo)", value: Binding(get: { properties.tempo }, set: {
+                        setWebProperties(.init(tempo: $0, warm: properties.warm), for: wallpaper.id)
+                    }), in: 1...4)
+                    Toggle("Warm palette", isOn: Binding(get: { properties.warm }, set: {
+                        setWebProperties(.init(tempo: properties.tempo, warm: $0), for: wallpaper.id)
+                    }))
+                    Button("Reset Web Appearance") {
+                        setWebProperties(wallpaper.webDefaults ?? .standard, for: wallpaper.id)
+                    }.disabled(wallpaper.webOverride == nil)
                 } else {
+                    if wallpaper.type == .web {
+                        Text("Preview and desktop use the package cover. Imported web code is disabled.")
+                            .font(.callout)
+                    }
                     Divider()
                     Text("Appearance").font(.headline)
                     Picker("Scaling", selection: Binding(get: { wallpaper.scalingMode }, set: {

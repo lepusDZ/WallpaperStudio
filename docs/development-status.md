@@ -1,5 +1,15 @@
 # Wallpaper Studio development handoff
 
+## Work 02 · Local web wallpapers
+
+Baseline: WallpaperStudio-main-3.zip, SHA-256 `3aea75bf834768791cb95a1d58d4066d6c186e47458e327ae16e5fc2907ae3eb`. The supplied archive includes the Work 01 videoAppearance rename. No upstream commit SHA or passing Mac test log was supplied.
+
+- Schema 3 extends staged package import/export to bounded web asset trees, typed defaults, PNG covers and stable virtual resource names. Library schema 4 records web properties and demo selection. Existing schema-1 and schema-2 formats remain supported.
+- Only the app-bundled Tidal Lines code is eligible to run. Imported packages render their cover. Desktop and preview have independently owned WKWebViews, one-way property delivery, coalesced updates, suspension teardown and bounded content-process recovery.
+- Linux checks: offline Chromium loaded the real demo HTML, CSS and JS in two isolated pages. Animation pixels changed, palettes differed, viewport resizing worked and a cooperative pause stopped changes. A second Chromium check used two loopback HTTP ports. The observer received a positive control and no requests from the scene probe. Node checked the script syntax. Swift tree-sitter diagnostics matched baseline. The binary Git patch was checked against a separate extraction.
+- Added app-hosted Swift tests for transfer/export, corrupt trees, route/range bounds, WebKit lifecycle and a TCP loopback observer. Xcode compilation, those tests and hardware checks were unavailable here. The Chromium check did not exercise Apple WebKit, its custom scheme or desktop windows.
+- Next: run the Mac build and tests, then [local-web.md](local-web.md) on two displays. Verify network/DNS observations, scheme media/cancellation and energy after suspension. Third-party execution, local web media playback and Workshop delivery remain gated.
+
 ## December 5, 2026 · Work 01
 
 Implementation baseline is the attached WallpaperStudio-main-2(1).zip, SHA-256 `98ec0068425e45911eaeacdd5d68a4337d348a0129f39223ef0a5464b07c4e5a`. The ZIP has no upstream commit metadata or earlier development handoff. The working checkout's temporary snapshot commit identifies the archive locally. Pre-existing uncommitted Aurora edits were reviewed and incorporated. The patch is relative to the ZIP.

@@ -160,6 +160,13 @@ final class WallpaperLibrary: ObservableObject {
         }
     }
 
+    func updateWebProperties(_ properties: WebProperties, for id: UUID) throws -> Wallpaper {
+        try update(id) { item in
+            guard item.type == .web, properties.isValid else { throw PackageTransferError.invalidPackage }
+            item.webOverride = properties == item.webDefaults ? nil : properties
+        }
+    }
+
     func updateAurora(_ settings: AuroraSettings, for id: UUID) throws -> Wallpaper {
         try update(id) { wallpaper in
             guard wallpaper.type == .aurora, settings.isValid else {
@@ -235,13 +242,14 @@ extension WallpaperLibrary {
         let access = source.startAccessingSecurityScopedResource()
         defer { if access { source.stopAccessingSecurityScopedResource() } }
         let manifest = try await transfer.inspect(source)
-        let previous = try existingPackage(manifest)
+        let bundledDemo = manifest.type == "web" && source.standardizedFileURL == WebContent.demoURL?.standardizedFileURL
+        let previous = try existingPackage(manifest, bundledDemo: bundledDemo)
         if let previous, !approveUpdate(previous, manifest) { throw CancellationError() }
         if manifest.type == "aurora" {
             // All scene data is in the validated value. Never reopen an imported resource at render time.
             guard try await transfer.inspect(source) == manifest else { throw PackageTransferError.changed }
             try Task.checkCancellation()
-            let current = try existingPackage(manifest)
+            let current = try existingPackage(manifest, bundledDemo: bundledDemo)
             guard current?.id == previous?.id, current?.scenePackage == previous?.scenePackage else {
                 throw PackageTransferError.changed
             }
@@ -267,7 +275,7 @@ extension WallpaperLibrary {
         let replaced: Wallpaper?
         do {
             try Task.checkCancellation()
-            let current = try existingPackage(manifest)
+            let current = try existingPackage(manifest, bundledDemo: bundledDemo)
             guard previous?.id == current?.id, previous?.package == current?.package else {
                 throw PackageTransferError.changed
             }
@@ -275,15 +283,21 @@ extension WallpaperLibrary {
             let owner = current?.id ?? UUID()
             let receipt = PackageReceipt(contentID: manifest.id, revision: manifest.revision,
                                          installation: UUID(), movie: staged.manifest.entrypoint,
-                                         cover: staged.manifest.preview)
+                                         cover: staged.manifest.preview, webFiles: staged.manifest.web.map { $0.assets.values.sorted() })
             let now = Date()
+            guard let type = WallpaperType(rawValue: manifest.type) else { throw PackageTransferError.invalidPackage }
             installed = Wallpaper(
                 id: owner, title: manifest.title, assetRelativePath: receipt.path(owner),
                 originalFilename: (manifest.entrypoint as NSString).lastPathComponent,
                 originalFileExtension: (manifest.entrypoint as NSString).pathExtension,
-                package: receipt, type: manifest.type == "image" ? .image : .video, scalingMode: current?.scalingMode ?? .fill,
+                package: receipt, type: type, scalingMode: current?.scalingMode ?? .fill,
                 createdAt: current?.createdAt ?? now, updatedAt: now
             )
+            if let web = manifest.web {
+                installed.bundledWebDemo = bundledDemo
+                installed.webDefaults = web.defaults
+                installed.webOverride = current?.webOverride
+            }
             installed.videoOverride = current?.videoOverride
             installed.applyPackageMetadata(manifest, replacing: current)
             var next = state
@@ -311,8 +325,9 @@ extension WallpaperLibrary {
         return installed
     }
 
-    private func existingPackage(_ manifest: WallpaperPackage) throws -> Wallpaper? {
-        let matches = wallpapers.filter { $0.contentID == manifest.id }
+    private func existingPackage(_ manifest: WallpaperPackage, bundledDemo: Bool) throws -> Wallpaper? {
+        // A creator copy can never replace or prevent installation of the app-owned starter.
+        let matches = wallpapers.filter { $0.contentID == manifest.id && ($0.bundledWebDemo == true) == bundledDemo }
         guard matches.count <= 1 else { throw PackageTransferError.duplicate }
         guard let item = matches.first else { return nil }
         guard item.type.rawValue == manifest.type,
@@ -334,7 +349,7 @@ extension WallpaperLibrary {
         for item in wallpapers {
             guard let receipt = item.package else { continue }
             let folder = try LocalDirectory.open(receipt.root(for: item, in: storage))
-            for leaf in [receipt.movie, receipt.cover, "manifest.json"] {
+            for leaf in [receipt.movie, receipt.cover, "manifest.json"] + (receipt.webFiles ?? []) {
                 guard let file = try folder.info(leaf), file.isSingleFile, file.st_size > 0 else { return true }
             }
         }

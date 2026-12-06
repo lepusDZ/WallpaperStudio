@@ -53,6 +53,7 @@ final class VideoPreviewRenderer: WallpaperRenderer {
 
 struct WallpaperPreview: NSViewRepresentable {
     let source: WallpaperSource
+    var webProperties = WebProperties.standard
     var videoAppearance = VideoAppearance()
     var scaling: WallpaperScalingMode = .fit
     var auroraSettings = AuroraSettings.defaults
@@ -132,6 +133,7 @@ struct WallpaperPreview: NSViewRepresentable {
         surface.onWindowClose = onWindowClose
         surface.setVideoAppearance(videoAppearance)
         surface.setScalingMode(scaling)
+        surface.setWebProperties(webProperties)
         surface.setAuroraSettings(auroraSettings)
         surface.requestedPolicy = policy
     }

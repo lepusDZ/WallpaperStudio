@@ -3,10 +3,12 @@ import Foundation
 enum WallpaperType: String, Codable, Hashable, Sendable {
     case video
     case aurora
+    case web
     case image
 
     var displayName: String {
         switch self {
+        case .web: "Local web wallpaper"
         case .aurora: "Animated gradient"
         case .image: "Image"
         case .video: "Video"
@@ -29,6 +31,10 @@ struct Wallpaper: Identifiable, Codable, Hashable, Sendable {
     let originalFilename: String
     let originalFileExtension: String
     let type: WallpaperType
+    var bundledWebDemo: Bool?
+    var webDefaults: WebProperties?
+    var webOverride: WebProperties?
+    var webProperties: WebProperties { webOverride ?? webDefaults ?? .standard }
     var videoOverride: VideoAppearance?
     var videoAppearance: VideoAppearance { videoOverride ?? VideoAppearance() }
     var scenePackage: WallpaperPackage?
@@ -85,6 +91,11 @@ struct Wallpaper: Identifiable, Codable, Hashable, Sendable {
         originalFileExtension = try values.decodeIfPresent(String.self, forKey: .originalFileExtension)
             ?? (originalFilename as NSString).pathExtension
         type = try values.decodeIfPresent(WallpaperType.self, forKey: .type) ?? .video
+        bundledWebDemo = try values.decodeIfPresent(Bool.self, forKey: .bundledWebDemo)
+        let defaults = try values.decodeIfPresent(WebProperties.self, forKey: .webDefaults)
+        webDefaults = defaults?.isValid == true ? defaults : nil
+        let edits = try values.decodeIfPresent(WebProperties.self, forKey: .webOverride)
+        webOverride = edits?.isValid == true ? edits : nil
         let appearance = try values.decodeIfPresent(VideoAppearance.self, forKey: .videoOverride)
         videoOverride = appearance?.isValid == true ? appearance : nil
         scenePackage = try values.decodeIfPresent(WallpaperPackage.self, forKey: .scenePackage)

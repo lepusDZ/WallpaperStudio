@@ -31,6 +31,8 @@ struct PackageReceipt: Codable, Hashable, Sendable {
     let movie: String
     let cover: String
 
+    var webFiles: [String]? = nil
+
     func directory(_ owner: UUID) -> String {
         "\(owner.uuidString)-\(installation.uuidString).wallpaperstudio"
     }
@@ -40,8 +42,12 @@ struct PackageReceipt: Codable, Hashable, Sendable {
     func root(for item: Wallpaper, in storage: WallpaperStorage) throws -> URL {
         let names = item.type == .image ? ["image.jpg", "image.jpeg", "image.png", "image.heic", "image.heif"]
                                         : ["movie.mp4", "movie.mov", "movie.m4v"]
-        guard names.contains(movie),
-              ["preview.png", "preview.jpg", "preview.jpeg"].contains(cover),
+        if item.type == .web {
+            guard movie == "index.html", cover == "preview.png", let webFiles, webFiles.count <= 30,
+                  webFiles.allSatisfy({ WebContent.validName($0) && !$0.contains("/") && $0.hasPrefix("asset-") })
+            else { throw WallpaperStorageError.invalidManagedPath }
+        } else if !names.contains(movie) || webFiles != nil { throw WallpaperStorageError.invalidManagedPath }
+        guard ["preview.png", "preview.jpg", "preview.jpeg"].contains(cover),
               item.assetRelativePath == path(item.id) else { throw WallpaperStorageError.invalidManagedPath }
         return storage.packagesURL.appendingPathComponent(directory(item.id), isDirectory: true)
     }
@@ -59,21 +65,22 @@ struct PackageReceipt: Codable, Hashable, Sendable {
         let url = try root(for: item, in: storage)
         let parent = try LocalDirectory.open(storage.packagesURL)
         guard let entry = try parent.info(url.lastPathComponent) else { return }
-        try parent.removeCopy(url.lastPathComponent, identity: .init(entry), movie: movie, cover: cover)
+        try parent.removeCopy(url.lastPathComponent, identity: .init(entry), movie: movie, cover: cover, extras: webFiles ?? [])
     }
 }
 
 private extension LocalDirectory {
     /// No recursive removal. Unexpected files, links or mount points require manual review.
-    func removeCopy(_ name: String, identity: Identity, movie: String, cover: String) throws {
+    func removeCopy(_ name: String, identity: Identity, movie: String, cover: String, extras: [String] = []) throws {
         let directory = try child(name)
         let attributes = try directory.info()
         guard Identity(attributes) == identity, attributes.st_dev == (try info()).st_dev else {
             throw PackageTransferError.changed
         }
-        let names = try directory.names(limit: 3)
+        let allowed = Set([movie, cover, "manifest.json"] + extras)
+        let names = try directory.names(limit: allowed.count)
         for leaf in names {
-            guard [movie, cover, "manifest.json"].contains(leaf),
+            guard allowed.contains(leaf),
                   let entry = try directory.info(leaf), entry.isSingleFile,
                   entry.st_dev == attributes.st_dev else { throw PackageTransferError.changed }
         }
@@ -107,10 +114,11 @@ struct StagedWallpaperPackage: Sendable {
 
     fileprivate func stamps() throws -> [PackageFileStamp] {
         let directory = try LocalDirectory.open(url)
+        let names = [manifest.entrypoint, manifest.preview, "manifest.json"] + (manifest.web.map { Array($0.assets.values) } ?? [])
         guard LocalDirectory.Identity(try directory.info()) == identity,
-              try directory.names(limit: 3) == [manifest.entrypoint, manifest.preview, "manifest.json"].sorted()
+              try directory.names(limit: names.count) == names.sorted()
         else { throw PackageTransferError.changed }
-        return try ["manifest.json", manifest.entrypoint, manifest.preview].map { name in
+        return try names.sorted().map { name in
             guard let entry = try directory.info(name), entry.isSingleFile,
                   entry.st_dev == identity.device else { throw PackageTransferError.changed }
             return PackageFileStamp(entry)
@@ -120,7 +128,7 @@ struct StagedWallpaperPackage: Sendable {
     func discard() throws {
         do {
             try LocalDirectory.open(url.deletingLastPathComponent()).removeCopy(
-                url.lastPathComponent, identity: identity, movie: manifest.entrypoint, cover: manifest.preview
+                url.lastPathComponent, identity: identity, movie: manifest.entrypoint, cover: manifest.preview, extras: manifest.web.map { Array($0.assets.values) } ?? []
             )
         } catch { throw PackageTransferError.cleanup }
     }
@@ -155,7 +163,7 @@ struct WallpaperPackageTransfer: Sendable {
 
     func stageImport(_ source: URL, expected: WallpaperPackage) async throws -> StagedWallpaperPackage {
         try Task.checkCancellation()
-        guard expected.type == "video" || expected.type == "image" else { throw PackageTransferError.invalidPackage }
+        guard ["video", "image", "web"].contains(expected.type) else { throw PackageTransferError.invalidPackage }
         guard try load(source) == expected else { throw PackageTransferError.changed }
         return try await stage(source: source, manifest: expected, parent: storage.packagesURL, raw: false)
     }
@@ -264,7 +272,9 @@ struct WallpaperPackageTransfer: Sendable {
         let target = try LocalDirectory.open(parent)
         var normalized = manifest
         let ext = (manifest.entrypoint as NSString).pathExtension.lowercased()
-        if manifest.type == "image" {
+        if let web = manifest.web {
+            normalized.web = web.flattened()
+        } else if manifest.type == "image" {
             guard ["png", "jpg", "jpeg", "heic", "heif"].contains(ext) else { throw PackageTransferError.invalidPackage }
             normalized.entrypoint = "image." + ext
         } else {
@@ -281,8 +291,18 @@ struct WallpaperPackageTransfer: Sendable {
             guard LocalDirectory.Identity(try output.info()) == copy.identity,
                   entry.st_dev == (try target.info()).st_dev else { throw PackageTransferError.changed }
             try output.write(JSONEncoder().encode(normalized), to: "manifest.json")
+            if let web = manifest.web, let flat = normalized.web {
+                var remaining = Int64(WebContent.totalBytes)
+                for (key, original) in web.assets.sorted(by: { $0.key < $1.key }) {
+                    guard let name = flat.assets[key] else { throw PackageTransferError.invalidPackage }
+                    try input.copyFile(original, into: output, as: name,
+                                       limit: min(remaining, Int64(WebContent.assetBytes)))
+                    guard let info = try output.info(name) else { throw PackageTransferError.changed }
+                    remaining -= info.st_size
+                }
+            }
             try input.copyFile(manifest.entrypoint, into: output, as: normalized.entrypoint,
-                               limit: manifest.type == "image" ? Int64(StillImageDecoder.byteLimit) : WallpaperPackage.totalLimit)
+                               limit: manifest.type == "web" ? 512 * 1024 : manifest.type == "image" ? Int64(StillImageDecoder.byteLimit) : WallpaperPackage.totalLimit)
             let asset = url.appendingPathComponent(normalized.entrypoint)
             if raw {
                 let jpeg: Data

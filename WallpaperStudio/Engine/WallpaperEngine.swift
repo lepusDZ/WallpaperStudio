@@ -106,6 +106,9 @@ final class WallpaperEngine: ObservableObject {
                 if current.scalingMode != wallpaper.scalingMode {
                     displaySessions[displayID]?.setScalingMode(wallpaper.scalingMode)
                 }
+                if current.webProperties != wallpaper.webProperties {
+                    displaySessions[displayID]?.setWebProperties(wallpaper.webProperties)
+                }
                 if current.videoAppearance != wallpaper.videoAppearance {
                     displaySessions[displayID]?.setVideoAppearance(wallpaper.videoAppearance)
                 }
@@ -507,8 +510,9 @@ final class WallpaperEngine: ObservableObject {
             playbackErrors[display.id] = nil
             session.onFailure = { [weak self, weak session] message in
                 guard let self, let session, self.displaySessions[display.id] === session else { return }
-                self.recordFailure(message, display: display)
+                self.recordFailure(message, display: display, keepFallback: source == .bundledWebDemo)
             }
+            if wallpaper.type == .web { session.setWebProperties(wallpaper.webProperties) }
             if wallpaper.type == .video { session.setVideoAppearance(wallpaper.videoAppearance) }
             if wallpaper.type == .aurora { session.setAuroraSettings(wallpaper.auroraSettings) }
             session.show()
@@ -526,8 +530,8 @@ final class WallpaperEngine: ObservableObject {
         }
     }
 
-    private func recordFailure(_ message: String, display: DisplayDescriptor) {
-        displaySessions.removeValue(forKey: display.id)?.stop()
+    private func recordFailure(_ message: String, display: DisplayDescriptor, keepFallback: Bool = false) {
+        if !keepFallback { displaySessions.removeValue(forKey: display.id)?.stop() }
         playbackErrors[display.id] = "\(display.name): \(message) Reapply to retry."
         Logger.engine.error("Playback failed on \(display.name, privacy: .public): \(message, privacy: .public). Reapply to retry.")
     }

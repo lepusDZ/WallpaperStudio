@@ -12,6 +12,8 @@ Choose **Add Aurora** in the empty library or **Add Aurora Variant** in the **+*
 
 Closing the window leaves your wallpaper running. Use the menu bar to switch wallpapers or reopen the library. Quick choices show favorites first, then recently applied wallpapers and new additions.
 
+Choose **Add Tidal Lines** to install the bundled canvas wallpaper. Its inspector controls tempo and palette. Local web packages can also be imported and exported. Their preview and desktop use the package cover while third-party web execution is gated. See [local web packages](docs/local-web.md).
+
 ## Organize your library
 
 - Click the heart in the inspector to add a favorite. Search matches titles, filenames, authors, tags and package IDs.

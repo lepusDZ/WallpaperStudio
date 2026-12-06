@@ -23,6 +23,10 @@ final class WallpaperDisplaySession {
     func stop() { windowController.stop() }
     func setScalingMode(_ mode: WallpaperScalingMode) { windowController.surface.setScalingMode(mode) }
 
+    func setWebProperties(_ properties: WebProperties) {
+        windowController.surface.setWebProperties(properties)
+    }
+
     func setVideoAppearance(_ appearance: VideoAppearance) {
         windowController.surface.setVideoAppearance(appearance)
     }
