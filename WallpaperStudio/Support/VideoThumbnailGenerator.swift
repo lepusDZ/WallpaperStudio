@@ -21,7 +21,7 @@ struct VideoThumbnailGenerator: Sendable {
         try data.write(to: destinationURL, options: .atomic)
     }
 
-    func jpeg(from videoURL: URL) async throws -> Data {
+    func jpeg(from videoURL: URL, fraction: Double? = nil) async throws -> Data {
         let asset = AVURLAsset.wallpaperMovie(videoURL)
 
         let duration =
@@ -37,9 +37,19 @@ struct VideoThumbnailGenerator: Sendable {
         generator.appliesPreferredTrackTransform = true
         generator.maximumSize = maximumSize
 
-        let time = Self.thumbnailTime(
-            for: duration
-        )
+        let time: CMTime
+        if let fraction {
+            guard (0...1).contains(fraction), duration.isNumeric, duration.seconds > 0 else {
+                throw VideoThumbnailError.invalidPosition
+            }
+            let last = CMTimeSubtract(duration, CMTime(value: 1, timescale: duration.timescale))
+            let requested = CMTimeMultiplyByFloat64(duration, multiplier: fraction)
+            time = CMTimeMinimum(last, requested)
+            generator.requestedTimeToleranceBefore = .zero
+            generator.requestedTimeToleranceAfter = .zero
+        } else {
+            time = Self.thumbnailTime(for: duration)
+        }
 
         let result =
             try await generator.image(
@@ -110,11 +120,14 @@ struct VideoThumbnailGenerator: Sendable {
 }
 
 enum VideoThumbnailError: LocalizedError {
+    case invalidPosition
     case couldNotCreateDestination
     case couldNotWriteImage
 
     var errorDescription: String? {
         switch self {
+        case .invalidPosition:
+            return "Choose a frame within the video."
         case .couldNotCreateDestination:
             return "Wallpaper Studio could not create a thumbnail file."
 

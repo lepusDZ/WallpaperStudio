@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		F80100000000000000000001 /* StudioIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = F80100000000000000000002 /* StudioIcon.icon */; };
 		9C4D565F3061D1F50050AC87 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C4D565D3061D1F50050AC87 /* AppDelegate.swift */; };
 		9C4D56603061D1F50050AC87 /* WallpaperStudioApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C4D565E3061D1F50050AC87 /* WallpaperStudioApp.swift */; };
 		A10000000000000000000003 /* WallpaperStudioTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000003 /* WallpaperStudioTests.swift */; };
@@ -26,6 +27,7 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		F80100000000000000000002 /* StudioIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = StudioIcon.icon; sourceTree = "<group>"; };
 		9C4D565D3061D1F50050AC87 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		9C4D565E3061D1F50050AC87 /* WallpaperStudioApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WallpaperStudioApp.swift; sourceTree = "<group>"; };
 		A20000000000000000000003 /* WallpaperStudioTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WallpaperStudioTests.swift; sourceTree = "<group>"; };
@@ -75,6 +77,7 @@
 		A50000000000000000000002 /* WallpaperStudio */ = {
 			isa = PBXGroup;
 			children = (
+				F80100000000000000000002 /* StudioIcon.icon */,
 				EE0000000000000000000002 /* TidalLines.wallpaperstudio */,
 				9C4D567F3061D2D90050AC87 /* Models */,
 				9C9535ED305879500044004E /* Platform */,
@@ -196,6 +199,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				F80100000000000000000001 /* StudioIcon.icon in Resources */,
 				EE0000000000000000000001 /* TidalLines.wallpaperstudio in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -244,6 +248,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
+				ASSETCATALOG_COMPILER_APPICON_NAME = StudioIcon;
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 1;
 				DEAD_CODE_STRIPPING = YES;
@@ -271,6 +276,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
+				ASSETCATALOG_COMPILER_APPICON_NAME = StudioIcon;
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 1;
 				DEAD_CODE_STRIPPING = YES;
@@ -288,7 +294,7 @@
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = macosx;
 				SWIFT_EMIT_LOC_STRINGS = YES;
-				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
 				SWIFT_STRICT_CONCURRENCY = complete;
 				SWIFT_VERSION = 6.0;
 			};

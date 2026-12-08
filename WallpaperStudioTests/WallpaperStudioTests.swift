@@ -1589,7 +1589,7 @@ extension WallpaperStudioTests {
     func packageSchemaIdentityAndVersionRules() throws {
         let cases: [(String, String, PackageError)] = [
             ("{", "!", .invalidManifest),
-            ("\"schemaVersion\": 1", "\"schemaVersion\": 4", .unsupportedSchema),
+            ("\"schemaVersion\": 1", "\"schemaVersion\": 99", .unsupportedSchema),
             ("\"revision\": 1", "\"revision\": 0", .invalidMetadata),
             ("org.example.lake", "org..lake", .invalidID),
             ("org.example.lake", "org.-lake", .invalidID),
@@ -2547,5 +2547,424 @@ extension WallpaperStudioTests {
         #expect(attempts == 1)
         #expect(engine.state == before)
         #expect(engine.wallpaperAssignments.isEmpty)
+    }
+}
+
+extension WallpaperStudioTests {
+    @Test func rotationsReadLiveCollectionAndFavoritesAndSkipMissingMedia() throws {
+        let storage = try temporaryStorage()
+        defer { try? FileManager.default.removeItem(at: storage.rootURL) }
+        let library = WallpaperLibrary(persistence: .init(metadataURL: storage.metadataURL))
+        let a = try library.addAurora()
+        let b = try library.addAurora()
+        try library.toggleFavorite(b.id)
+        let group = try library.createCollection("Morning", members: [a.id, b.id])
+        let favorites = WallpaperRotation(source: .favorites)
+        let collection = WallpaperRotation(source: .collection(group))
+        #expect(favorites.candidates(in: library.state, excluding: []) == [b.id])
+        #expect(collection.candidates(in: library.state, excluding: [a.id]) == [b.id])
+        try library.batchEdit([b.id], edit: .membership(group, false))
+        #expect(collection.candidates(in: library.state, excluding: []) == [a.id])
+        #expect(WallpaperRotation(source: .collection(UUID())).candidates(in: library.state, excluding: []).isEmpty)
+    }
+
+    @Test func rotationOrderWrapsAndShuffleVisitsEachWallpaperBeforeRepeating() {
+        var cursor = RotationCursor()
+        let items = [UUID(), UUID(), UUID(), UUID()]
+        #expect(cursor.next(among: [], after: nil, shuffle: true) == nil)
+        #expect(cursor.next(among: items, after: UUID(), shuffle: false) == items[0])
+        #expect(cursor.next(among: items, after: items.last, shuffle: false) == items[0])
+        var current: UUID? = items[0]
+        var played = [items[0]]
+        for _ in 1..<items.count {
+            current = cursor.next(among: items, after: current, shuffle: true)
+            if let current { played.append(current) }
+        }
+        #expect(Set(played) == Set(items))
+        #expect(cursor.next(among: items, after: current, shuffle: true) != current)
+        #expect(cursor.next(among: [items[1]], after: items[1], shuffle: true) == items[1])
+    }
+
+    @Test func editingAndDeletingCollectionPreservesMediaAndStopsOnlyDependentRotations() throws {
+        let storage = try temporaryStorage()
+        defer { try? FileManager.default.removeItem(at: storage.rootURL) }
+        let library = WallpaperLibrary(persistence: .init(metadataURL: storage.metadataURL))
+        let item = try library.addAurora()
+        let id = try library.createCollection("Morning", members: [])
+        let original = try #require(library.state.collections.first)
+        try library.updateCollection(original, title: "Desk", members: [item.id])
+        #expect(throws: LibraryActionError.self) { try library.updateCollection(original, title: "Stale", members: []) }
+        var state = library.state
+        var a = WallpaperDisplayAssignment(displayIdentity: .init(persistentID: "a"), wallpaperID: item.id)
+        var b = WallpaperDisplayAssignment(displayIdentity: .init(persistentID: "b"), wallpaperID: item.id)
+        a.rotation = .init(source: .collection(id), interval: .hour, shuffle: true)
+        b.rotation = .init(source: .favorites)
+        state.assignments = [a, b]
+        state.previousLayout = [a]
+        state.displayProfiles = [.init(id: UUID(), name: "Work", assignments: [a, b])]
+        try library.commit(state)
+        library.load()
+        #expect(library.assignments == [a, b])
+        #expect(library.state.displayProfiles == state.displayProfiles)
+        try library.deleteCollection(id)
+        library.load()
+        #expect(library.wallpapers.map(\.id) == [item.id])
+        #expect(library.assignments.map(\.rotation) == [nil, b.rotation])
+        #expect(library.state.displayProfiles.first?.assignments.map(\.rotation) == [nil, b.rotation])
+        #expect(library.state.previousLayout?.first?.rotation == nil)
+    }
+
+    @Test func schemaFiveRotationMigrationPreservesScalingAndMedia() throws {
+        let storage = try temporaryStorage()
+        defer { try? FileManager.default.removeItem(at: storage.rootURL) }
+        let item = fixture(path: "Library/video.mov")
+        var assignment = WallpaperDisplayAssignment(displayIdentity: .init(persistentID: "old"), wallpaperID: item.id)
+        assignment.scalingOverride = .fit
+        let old = WallpaperLibraryState(schemaVersion: 5, wallpapers: [item], assignments: [assignment])
+        let persistence = WallpaperLibraryPersistence(metadataURL: storage.metadataURL)
+        try persistence.save(old)
+        let migrated = persistence.load()
+        #expect(migrated.schemaVersion == WallpaperLibraryState.currentSchemaVersion)
+        #expect(migrated.wallpapers == [item])
+        #expect(migrated.assignments == [assignment])
+        #expect(migrated.assignments[0].rotation == nil)
+        #expect(migrated == persistence.load())
+    }
+
+    @Test func playbackRulesCombineWithThermalPressureAndAccessibility() {
+        var inputs = SystemState()
+        func policy(app: Bool = false, motion: Bool = true) -> PerformancePolicy {
+            .evaluate(system: inputs, profile: .init(), globalPlaybackEnabled: true,
+                      displayPaused: false, pauseForApp: app, respectReduceMotion: motion)
+        }
+        inputs.thermal = .serious
+        #expect(policy() == .reduced(.fps15))
+        #expect(policy(app: true) == .paused)
+        inputs.thermal = .critical
+        #expect(policy() == .paused)
+        inputs.thermal = .normal
+        inputs.reduceMotion = true
+        #expect(policy() == .paused)
+        #expect(policy(motion: false) == .active(.source))
+        inputs.screensAsleep = true
+        #expect(policy(motion: false) == .paused)
+    }
+
+    @Test func playbackRulesAndDesktopPreferencesSurviveRestart() throws {
+        let name = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let engine = WallpaperEngine(defaults: defaults)
+        engine.setPausedApp("example.app", name: "Example")
+        engine.setRespectReduceMotion(false)
+        engine.setShowClock(true)
+        let restored = WallpaperEngine(defaults: defaults)
+        #expect(restored.pausedApps == ["example.app": "Example"])
+        #expect(!restored.respectReduceMotion && restored.showClock)
+        restored.setPausedApp("example.app", name: nil)
+        #expect(WallpaperEngine(defaults: defaults).pausedApps.isEmpty)
+    }
+
+    @Test func rotationSuspensionAndDisconnectCancelOnlyAffectedDeadlines() throws {
+        let storage = try temporaryStorage()
+        defer { try? FileManager.default.removeItem(at: storage.rootURL) }
+        let library = WallpaperLibrary(persistence: .init(metadataURL: storage.metadataURL))
+        let engine = try isolatedEngine()
+        let controller = WallpaperRotationController(engine: engine, library: library)
+        defer { controller.stop(); engine.shutdown() }
+        let a = makeDisplay(id: "a", name: "A", x: 0)
+        let b = makeDisplay(id: "b", name: "B", x: 100)
+        let wallpaper = try library.addAurora()
+        engine.handleTopologyChange(.compare(previous: [], current: [a, b]))
+        var state = library.state
+        for display in [a, b] {
+            var assignment = WallpaperDisplayAssignment(displayIdentity: .init(display: display), wallpaperID: wallpaper.id)
+            assignment.rotation = .init()
+            state.assignments.append(assignment)
+            engine.assignWallpaper(wallpaper, to: display.id)
+        }
+        try library.commit(state)
+        controller.start()
+        let deadline = try #require(controller.nextChange[b.id])
+        engine.pauseDisplay(a.id)
+        #expect(controller.nextChange[a.id] == nil)
+        #expect(controller.nextChange[b.id] == deadline)
+        #expect(throws: RotationError.self) { try controller.advance(a.id) }
+        engine.resumeDisplay(a.id)
+        #expect(controller.nextChange[a.id] != nil)
+        engine.handleTopologyChange(.compare(previous: [a, b], current: [b]))
+        controller.refresh()
+        #expect(controller.nextChange == [b.id: deadline])
+        // A synthetic display has no live NSScreen. Failed preparation must preserve its assignment.
+        let before = library.state
+        #expect(throws: LibraryActionError.self) { try controller.configure(.init(interval: .hour), on: b.id) }
+        #expect(library.state == before)
+        try controller.configure(nil, on: b.id)
+        #expect(controller.nextChange.isEmpty)
+        #expect(library.assignments.first { $0.displayIdentity.persistentID == a.id.rawValue }?.rotation != nil)
+    }
+}
+
+private actor RotationTestClock {
+    typealias Interval = WallpaperRotation.Interval
+    private var sleepers: [Interval: CheckedContinuation<Void, Never>] = [:]
+    private var observers: [Interval: CheckedContinuation<Void, Never>] = [:]
+
+    func sleep(_ interval: Interval) async {
+        await withCheckedContinuation { continuation in
+            sleepers[interval] = continuation
+            observers.removeValue(forKey: interval)?.resume()
+        }
+    }
+
+    func waitUntilScheduled(_ interval: Interval) async {
+        guard sleepers[interval] == nil else { return }
+        await withCheckedContinuation { observers[interval] = $0 }
+    }
+
+    func fire(_ interval: Interval) { sleepers.removeValue(forKey: interval)?.resume() }
+}
+
+extension WallpaperStudioTests {
+    @Test(.timeLimit(.minutes(1))) func scheduledRotationRejectsCancelledTicksAndRepeatsForOtherDisplay() async {
+        let clock = RotationTestClock()
+        let scheduler = RotationScheduler { interval in await clock.sleep(interval) }
+        let a = DisplayID(rawValue: "one")
+        let b = DisplayID(rawValue: "two")
+        let short = WallpaperRotation(interval: .minute)
+        let long = WallpaperRotation(interval: .hour)
+        var fired: [DisplayID] = []
+        scheduler.advance = { fired.append($0) }
+        scheduler.reconcile([a: short, b: long])
+        await clock.waitUntilScheduled(.minute)
+        await clock.waitUntilScheduled(.hour)
+        scheduler.reconcile([b: long])
+        await clock.fire(.minute)
+        await clock.fire(.hour)
+        await clock.waitUntilScheduled(.hour)
+        #expect(fired == [b])
+        scheduler.reconcile([:])
+        await clock.fire(.hour)
+    }
+}
+
+extension WallpaperStudioTests {
+    @Test(.enabled(if: !NSScreen.screens.isEmpty)) func rotationInstallsNativeSessionsAndSavesTheCurrentWallpaper() throws {
+        let storage = try temporaryStorage()
+        defer { try? FileManager.default.removeItem(at: storage.rootURL) }
+        let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
+        let library = WallpaperLibrary(persistence: .init(metadataURL: storage.metadataURL))
+        // Construct real desktop windows and renderers while keeping them offscreen.
+        var presented = 0
+        let engine = WallpaperEngine(wallpaperStorage: storage, defaults: defaults, showSession: { _ in presented += 1 })
+        let controller = WallpaperRotationController(engine: engine, library: library)
+        engine.startDisplayMonitoring()
+        engine.setRespectReduceMotion(false)
+        defer { controller.stop(); engine.shutdown() }
+        let display = try #require(engine.displays.first)
+        let a = try library.addAurora()
+        let b = try library.addAurora()
+        controller.start()
+        try controller.configure(.init(interval: .hour), on: display.id)
+        #expect(engine.hasSession(for: display.id, wallpaperID: a.id))
+        try controller.advance(display.id)
+        #expect(engine.hasSession(for: display.id, wallpaperID: b.id))
+        #expect(presented == 2)
+        library.load()
+        #expect(library.assignments.first?.wallpaperID == b.id)
+        #expect(library.assignments.first?.rotation?.interval == .hour)
+        try controller.configure(nil, on: display.id)
+        #expect(controller.nextChange.isEmpty)
+        #expect(engine.hasSession(for: display.id, wallpaperID: b.id))
+        #expect(presented == 2)
+    }
+}
+
+extension WallpaperStudioTests {
+    @Test(.enabled(if: !NSScreen.screens.isEmpty)) func shortcutsResolveEntitiesAndExecuteAgainstTheLiveLibrary() async throws {
+        let storage = try temporaryStorage()
+        defer { try? FileManager.default.removeItem(at: storage.rootURL) }
+        let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
+        let engine = WallpaperEngine(wallpaperStorage: storage, defaults: defaults, showSession: { _ in })
+        let app = AppDelegate(storage: storage, engine: engine)
+        let library = app.wallpaperLibrary
+        engine.startDisplayMonitoring()
+        engine.setRespectReduceMotion(false)
+        app.rotation.start()
+        defer { app.rotation.stop(); engine.shutdown() }
+        let first = try library.addAurora()
+        let second = try library.addAurora()
+        StudioAutomation.shared.attach(app)
+        let displays = try await DisplayChoiceQuery().suggestedEntities()
+        let display = try #require(displays.first)
+        let id = DisplayID(rawValue: display.id)
+        let choices = try await WallpaperChoiceQuery().entities(for: [second.id, UUID(), first.id])
+        #expect(choices.map(\.id) == [second.id, first.id])
+        let set = SetStudioWallpaper()
+        set.display = display
+        set.wallpaper = choices[0]
+        _ = try await set.perform()
+        #expect(engine.hasSession(for: id, wallpaperID: second.id))
+        try library.saveProfile("Evening")
+        try app.rotation.configure(.init(interval: .hour), on: id)
+        let advance = NextStudioWallpaper()
+        advance.display = display
+        _ = try await advance.perform()
+        #expect(engine.hasSession(for: id, wallpaperID: first.id))
+        let profile = ApplyStudioProfile()
+        let profiles = try await ProfileChoiceQuery().entities(matching: "eve")
+        profile.profile = try #require(profiles.first)
+        _ = try await profile.perform()
+        #expect(engine.hasSession(for: id, wallpaperID: second.id))
+        #expect(app.rotation.nextChange[id] == nil)
+    }
+}
+
+extension WallpaperStudioTests {
+    @Test func rotationIgnoresAnUnmatchedRecycledDisplayNumber() throws {
+        let storage = try temporaryStorage()
+        defer { try? FileManager.default.removeItem(at: storage.rootURL) }
+        let library = WallpaperLibrary(persistence: .init(metadataURL: storage.metadataURL))
+        let engine = try isolatedEngine()
+        let controller = WallpaperRotationController(engine: engine, library: library)
+        let display = makeDisplay(id: "fallback-7", name: "External", x: 0)
+        let item = try library.addAurora()
+        var stale = WallpaperDisplayAssignment(displayIdentity: .init(persistentID: "fallback-7", vendorID: 999,
+                                                                      modelID: 11, serialNumber: 123), wallpaperID: item.id)
+        stale.rotation = .init()
+        var next = library.state
+        next.assignments = [stale]
+        try library.commit(next)
+        engine.handleTopologyChange(.compare(previous: [], current: [display]))
+        controller.start()
+        defer { controller.stop(); engine.shutdown() }
+        #expect(controller.nextChange.isEmpty)
+        #expect(throws: RotationError.self) { try controller.advance(display.id) }
+        #expect(engine.wallpaperAssignments.isEmpty)
+    }
+}
+
+extension WallpaperStudioTests {
+    @Test func nativeCreatorPreservesCreditsSettingsAndTheCurrentDesktop() async throws {
+        try await withTransfer { transfer, library, _, output in
+            var settings = SceneStyle.dunes.preset
+            settings.followsPointer = true
+            let item = try library.createScene(title: "  Desert evening ", author: " Avery ", tags: ["Sand", "sand"], settings: settings)
+            #expect(library.assignments.isEmpty)
+            #expect(item.packageDefaults == settings && item.title == "Desert evening")
+            #expect(item.author == "Avery" && item.tags == ["Sand"])
+            let url = try await transfer.export(item, to: output)
+            let manifest = try WallpaperPackage.load(at: url, appVersion: "0.1.0")
+            #expect(manifest.schemaVersion == 4 && manifest.aurora == settings)
+            #expect(try LocalDirectory.open(url).names(limit: 1) == ["manifest.json"])
+            let importedLibrary = WallpaperLibrary(persistence: .init(metadataURL: output.appendingPathComponent("Imported.json")))
+            let imported = try await importedLibrary.importPackage(from: url, using: transfer, approveUpdate: { _, _ in false })
+            importedLibrary.load()
+            #expect(importedLibrary.wallpapers.first?.auroraSettings == settings)
+            #expect(imported.author == "Avery" && imported.tags == ["Sand"])
+            settings.style = .ripples
+            let edited = try library.updateAurora(settings, for: item.id)
+            let variant = try await transfer.export(edited, to: output)
+            let changed = try WallpaperPackage.load(at: variant, appVersion: "0.1.0")
+            #expect(changed.author == "Avery" && changed.id != manifest.id && changed.aurora == settings)
+            #expect(try WallpaperPackage.load(at: url, appVersion: "0.1.0") == manifest)
+        }
+    }
+
+    @Test func nativeCreatorRejectsInvalidDraftWithoutSaving() throws {
+        let storage = try temporaryStorage()
+        defer { try? FileManager.default.removeItem(at: storage.rootURL) }
+        let library = WallpaperLibrary(persistence: .init(metadataURL: storage.metadataURL))
+        var invalid = SceneStyle.dunes.preset
+        invalid.intensity = .infinity
+        #expect(throws: WallpaperLibraryError.self) { try library.createScene(title: "Dunes", author: "", tags: [], settings: invalid) }
+        #expect(throws: WallpaperLibraryError.self) { try library.createScene(title: " ", author: "", tags: [], settings: .defaults) }
+        #expect(library.wallpapers.isEmpty)
+        let classic = try library.createScene(title: "Silk", author: "", tags: [], settings: .defaults)
+        #expect(classic.scenePackage?.schemaVersion == 2 && classic.author == "Local creator")
+    }
+
+    @Test func classicSceneEncodingAndExtendedManifestAdmission() throws {
+        let data = try JSONEncoder().encode(AuroraSettings.defaults)
+        let object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(Set(object.keys) == ["violet", "teal", "speed", "intensity"])
+        #expect(try JSONDecoder().decode(AuroraSettings.self, from: data) == .defaults)
+        var settings = AuroraSettings.defaults
+        settings.followsPointer = true
+        let wrong = WallpaperPackage(schemaVersion: 2, id: "test.scene", revision: 1, title: "Sky", author: "Me",
+                                     type: "aurora", entrypoint: "", preview: "", tags: [], minimumAppVersion: "0.1.0",
+                                     aurora: settings)
+        let bytes = try JSONEncoder().encode(wrong)
+        #expect(throws: PackageValidationError.invalidManifest) { try WallpaperPackage.validate(bytes, appVersion: "0.1.0") }
+        var extended = try #require(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+        extended["schemaVersion"] = 4
+        var properties = try #require(extended["aurora"] as? [String: Any])
+        properties["style"] = "other"
+        extended["aurora"] = properties
+        let unknown = try JSONSerialization.data(withJSONObject: extended)
+        #expect(throws: PackageValidationError.invalidManifest) { try WallpaperPackage.validate(unknown, appVersion: "0.1.0") }
+    }
+
+    @Test func pointerMappingUsesSharedCanvasCoordinatesAcrossDisplayBoundaries() {
+        let bounds = CGRect(x: 10, y: -15, width: 100, height: 200)
+        let full = SIMD4<Float>(0, 0, 1, 1)
+        #expect(ScenePointer.offset(at: .init(x: 60, y: 85), bounds: bounds, flipped: false, viewport: full) == .zero)
+        #expect(ScenePointer.offset(at: .init(x: 10, y: -15), bounds: bounds, flipped: false, viewport: full) == SIMD2(-1, 1))
+        #expect(ScenePointer.offset(at: .init(x: 10, y: -15), bounds: bounds, flipped: true, viewport: full) == SIMD2(-1, -1))
+        let left = ScenePointer.offset(at: .init(x: 160, y: 85), bounds: bounds, flipped: false, viewport: .init(0, 0, 0.5, 1))
+        let right = ScenePointer.offset(at: .init(x: 60, y: 85), bounds: bounds, flipped: false, viewport: .init(0.5, 0, 0.5, 1))
+        #expect(left == SIMD2(0.5, 0) && left == right)
+        #expect(ScenePointer.offset(at: .init(x: -90, y: 80), bounds: bounds, flipped: false, viewport: full) == .zero)
+        #expect(ScenePointer.offset(at: .zero, bounds: .zero, flipped: false, viewport: full) == .zero)
+    }
+
+    @Test func videoCreatorRoundTripsSelectedCoverCreditsAndOriginalMovie() async throws {
+        try await withTransfer { transfer, library, source, output in
+            let url = source.appendingPathComponent("content/loop.mp4")
+            let item = try await library.importMovie(from: url, in: transfer.storage)
+            let original = try Data(contentsOf: url)
+            let options = try VideoPackageOptions(title: "Water", author: "River", tags: ["Water", "water"], coverFraction: 1)
+            let package = try await transfer.export(item, to: output, videoOptions: options)
+            let manifest = try WallpaperPackage.load(at: package, appVersion: "0.1.0")
+            #expect(manifest.title == "Water" && manifest.author == "River" && manifest.tags == ["Water"])
+            #expect(try Data(contentsOf: package.appendingPathComponent(manifest.entrypoint)) == original)
+            let expected = try await VideoThumbnailGenerator().jpeg(from: url, fraction: 1)
+            #expect(try Data(contentsOf: package.appendingPathComponent(manifest.preview)) == expected)
+            let imported = try await library.importPackage(from: package, using: transfer, approveUpdate: { _, _ in false })
+            #expect(imported.title == "Water" && imported.author == "River")
+            await #expect(throws: PackageTransferError.destinationExists) {
+                try await transfer.export(item, to: output, videoOptions: options)
+            }
+            await #expect(throws: PackageTransferError.invalidPackage) {
+                try await transfer.export(imported, to: output, videoOptions: options)
+            }
+            #expect(try Data(contentsOf: url) == original)
+            #expect(library.wallpaper(withID: item.id)?.title == item.title)
+        }
+    }
+
+    @Test func videoCreatorValidatesMetadataAndCoverBounds() throws {
+        for invalid in [Double.nan, .infinity, -0.01, 1.01] {
+            #expect(throws: VideoThumbnailError.self) { try VideoPackageOptions(title: "Film", author: "Me", tags: [], coverFraction: invalid) }
+        }
+        #expect(throws: WallpaperLibraryError.self) { try VideoPackageOptions(title: " ", author: "Me", tags: [], coverFraction: nil) }
+    }
+}
+
+extension WallpaperStudioTests {
+    @Test func savingASceneCopyStartsFromTheDraftAndKeepsTheOriginalIndependent() throws {
+        let storage = try temporaryStorage()
+        defer { try? FileManager.default.removeItem(at: storage.rootURL) }
+        let library = WallpaperLibrary(persistence: .init(metadataURL: storage.metadataURL))
+        let original = try library.createScene(title: String(repeating: "🌙", count: 40), author: "Sam",
+                                               tags: ["night, sky"], settings: SceneStyle.dunes.preset)
+        var adjusted = original.auroraSettings
+        adjusted.style = .ripples
+        let draft = SceneCreationDraft(copying: original, settings: adjusted)
+        let copy = try library.createScene(title: draft.title, author: draft.author, tags: draft.tags, settings: draft.settings)
+        #expect(copy.id != original.id && copy.contentID != original.contentID)
+        #expect(copy.title.hasSuffix(" Copy") && copy.title.utf8.count <= 160)
+        #expect(copy.auroraSettings == adjusted && copy.tags == ["night, sky"])
+        #expect(library.wallpaper(withID: original.id)?.auroraSettings == SceneStyle.dunes.preset)
     }
 }

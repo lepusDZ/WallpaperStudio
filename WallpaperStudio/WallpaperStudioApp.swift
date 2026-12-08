@@ -9,6 +9,7 @@ struct WallpaperStudioApp: App {
             ContentView(
                 engine: appDelegate.wallpaperEngine,
                 library: appDelegate.wallpaperLibrary,
+                rotation: appDelegate.rotation,
                 onImport: appDelegate.importWallpaper,
                 onImportPackage: appDelegate.importPackage,
                 onDropFiles: appDelegate.importFiles,
@@ -28,7 +29,7 @@ struct WallpaperStudioApp: App {
                 assetURL: appDelegate.wallpaperStorage.assetURL(for:)
             )
         }
-        .defaultSize(width: 1050, height: 680)
+        .defaultSize(width: 1180, height: 680)
         .restorationBehavior(.disabled)
         .defaultLaunchBehavior(.presented)
 
@@ -40,6 +41,7 @@ struct WallpaperStudioApp: App {
             MenuBarControlView(
                 engine: appDelegate.wallpaperEngine,
                 library: appDelegate.wallpaperLibrary,
+                rotation: appDelegate.rotation,
                 onClone: appDelegate.cloneOnConnectedDisplays,
                 onApply: appDelegate.applyWallpaper(_:to:),
                 onClearWallpaper: appDelegate.clearWallpaper(for:),

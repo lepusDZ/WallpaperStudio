@@ -1,0 +1,9 @@
+{
+  "fill": { "automatic-gradient": "srgb:0.10588,0.11373,0.31765,1.00000" },
+  "groups": [
+    { "name": "Moon", "layers": [{ "name": "Moon", "image-name": "Moon.svg" }] },
+    { "name": "Tide", "layers": [{ "name": "Tide", "image-name": "Tide.svg" }] },
+    { "name": "Distant ridge", "layers": [{ "name": "Ridge", "image-name": "Ridge.svg" }] }
+  ],
+  "supported-platforms": { "squares": "shared" }
+}

@@ -29,15 +29,11 @@ struct AuroraControls: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Aurora appearance").font(.headline)
-            ColorPicker("First color", selection: color(\.violet), supportsOpacity: false)
-            ColorPicker("Second color", selection: color(\.teal), supportsOpacity: false)
-            Stepper(value: number(\.speed), in: AuroraSettings.speedProperty.range, step: AuroraSettings.speedProperty.step) {
-                Text("Speed \(draft.speed.formatted())×")
+            Text("Scene appearance").font(.headline)
+            Picker("Pattern", selection: $draft.style) {
+                ForEach(SceneStyle.allCases) { Text($0.title).tag($0) }
             }
-            Stepper(value: number(\.intensity), in: AuroraSettings.intensityProperty.range, step: AuroraSettings.intensityProperty.step) {
-                Text("Intensity \(draft.intensity.formatted(.percent))")
-            }
+            SceneAppearanceFields(draft: $draft)
             HStack {
                 Button("Save Appearance") { save(draft) }.disabled(draft == settings)
                 Button("Revert") { draft = settings }.disabled(draft == settings)
@@ -46,6 +42,24 @@ struct AuroraControls: View {
         }
         .onChange(of: settings) { _, saved in draft = saved }
         .onChange(of: draft) { _, value in preview(value == settings ? nil : value) }
+    }
+}
+
+struct SceneAppearanceFields: View {
+    @Binding var draft: AuroraSettings
+
+    var body: some View {
+        Group {
+            ColorPicker("First color", selection: color(\.violet), supportsOpacity: false)
+            ColorPicker("Second color", selection: color(\.teal), supportsOpacity: false)
+            Stepper(value: number(\.speed), in: AuroraSettings.speedProperty.range, step: AuroraSettings.speedProperty.step) {
+                Text("Speed \(draft.speed.formatted())×")
+            }
+            Stepper(value: number(\.intensity), in: AuroraSettings.intensityProperty.range, step: AuroraSettings.intensityProperty.step) {
+                Text("Intensity \(draft.intensity.formatted(.percent))")
+            }
+            Toggle("React to pointer", isOn: $draft.followsPointer)
+        }
     }
 
     private func number(_ key: WritableKeyPath<AuroraSettings, Double>) -> Binding<Double> {

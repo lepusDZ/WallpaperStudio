@@ -168,7 +168,8 @@ struct WallpaperPackageTransfer: Sendable {
         return try await stage(source: source, manifest: expected, parent: storage.packagesURL, raw: false)
     }
 
-    func export(_ item: Wallpaper, to folder: URL) async throws -> URL {
+    func export(_ item: Wallpaper, to folder: URL, videoOptions: VideoPackageOptions? = nil) async throws -> URL {
+        if videoOptions != nil, item.type != .video || item.package != nil { throw PackageTransferError.invalidPackage }
         let access = folder.startAccessingSecurityScopedResource()
         defer { if access { folder.stopAccessingSecurityScopedResource() } }
         try Task.checkCancellation()
@@ -194,18 +195,26 @@ struct WallpaperPackageTransfer: Sendable {
         } else {
             let file = try storage.assetURL(for: item)
             source = file.deletingLastPathComponent()
-            let digest = SHA256.hash(data: Data(item.id.uuidString.utf8))
+            var identity = Data(item.id.uuidString.utf8)
+            if let videoOptions {
+                let encoder = JSONEncoder()
+                encoder.outputFormatting = [.sortedKeys]
+                identity.append(try encoder.encode(videoOptions))
+            }
+            let digest = SHA256.hash(data: identity)
             let key = digest.prefix(16).map { String(format: "%02x", $0) }.joined()
             original = WallpaperPackage(
                 schemaVersion: item.type == .image ? 2 : 1, id: "local.wallpaperstudio.w\(key)",
-                revision: 1, title: Self.exportTitle(item.title), author: "Unknown", type: item.type.rawValue,
+                revision: 1, title: videoOptions?.title ?? Self.exportTitle(item.title),
+                author: videoOptions?.author ?? "Unknown", type: item.type.rawValue,
                 entrypoint: file.lastPathComponent, preview: "preview.jpg",
-                tags: nil, minimumAppVersion: "0.1.0"
+                tags: videoOptions?.tags, minimumAppVersion: "0.1.0"
             )
         }
         let name = "\(original.id).wallpaperstudio"
         guard try LocalDirectory.open(folder).info(name) == nil else { throw PackageTransferError.destinationExists }
-        let copy = try await stage(source: source, manifest: original, parent: folder, raw: item.package == nil)
+        let copy = try await stage(source: source, manifest: original, parent: folder, raw: item.package == nil,
+                                   coverFraction: videoOptions?.coverFraction)
         do { return try copy.publish(as: name).url }
         catch {
             try copy.discard()
@@ -221,8 +230,9 @@ struct WallpaperPackageTransfer: Sendable {
             manifest = original
         } else {
             // Each distinct local edition has its own identity and never impersonates a publisher update.
-            var local = WallpaperPackage(schemaVersion: 2, id: "", revision: 1,
-                title: Self.exportTitle(item.title), author: "Local variant", type: "aurora",
+            let credit = item.scenePackage?.id == item.authoredSceneID ? item.author ?? "Local creator" : "Local variant"
+            var local = WallpaperPackage(schemaVersion: item.auroraSettings.packageSchema, id: "", revision: 1,
+                title: Self.exportTitle(item.title), author: credit, type: "aurora",
                 entrypoint: "", preview: "", tags: item.tags, minimumAppVersion: appVersion,
                 aurora: item.auroraSettings)
             var identity = Data(item.id.uuidString.utf8)
@@ -266,7 +276,7 @@ struct WallpaperPackageTransfer: Sendable {
 
     /// Copy approved assets only. The private snapshot is the input to both validators.
     private func stage(source: URL, manifest: WallpaperPackage, parent: URL,
-                       raw: Bool) async throws -> StagedWallpaperPackage {
+                       raw: Bool, coverFraction: Double? = nil) async throws -> StagedWallpaperPackage {
         try Task.checkCancellation()
         let input = try LocalDirectory.open(source)
         let target = try LocalDirectory.open(parent)
@@ -310,7 +320,7 @@ struct WallpaperPackageTransfer: Sendable {
                     let image = try await StillImageDecoder.shared.decode(asset, maxSide: 1280)
                     jpeg = try VideoThumbnailGenerator.encodeJPEG(image)
                 } else {
-                    jpeg = try await VideoThumbnailGenerator().jpeg(from: asset)
+                    jpeg = try await VideoThumbnailGenerator().jpeg(from: asset, fraction: coverFraction)
                 }
                 try output.write(jpeg, to: normalized.preview)
             } else {

@@ -1,5 +1,11 @@
 # Wallpaper Studio development handoff
 
+## December 7, 2026 · Native scenes and video authoring
+
+- Roadmap batches 13 and 17 now include optional pointer reaction and a template-based scene creator. Aurora, Dunes, and Ripples share settings, live previews, and static Metal covers. A creator can save a separate scene from an inspector draft. Schema-2 classic packages remain supported. Schema 4 carries extended scene settings, and library schema 7 preserves them across relaunches.
+- The video portion of batch 16 supports titles, credits, tags, and choosing a cover frame when exporting a loose video. The movie and cover are validated in the staged package. The web-project creator and a cross-format publishing validation report remain open.
+- Xcode 27 on macOS 27.2.1 ran 138 tests across four suites. Coverage includes scene and video package round trips, distinct Metal output for each pattern, classic encoding, scene-copy independence, and pointer mapping across a spanned canvas. Physical multi-display pointer tracking, Finder interaction, and sustained energy use still need hands-on checks.
+
 ## December 6, 2026 · Work 03, pending Mac acceptance
 
 Baseline is the main-3 archive plus the Work 02 patch and WebKit callback correction. The user reported a pass for that baseline. The reconstructed Git tree is `1607896698ab522be31b53f00fcdc80f5ddd74e5`. The archive supplies no upstream commit SHA.

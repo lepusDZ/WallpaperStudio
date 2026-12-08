@@ -38,7 +38,7 @@ struct WallpaperPackage: Codable, Hashable, Sendable {
               let header = try? decoder.decode(Header.self, from: data) else {
             throw Failure.invalidManifest
         }
-        guard [1, 2, 3].contains(header.schemaVersion) else { throw Failure.unsupportedSchema }
+        guard [1, 2, 3, 4].contains(header.schemaVersion) else { throw Failure.unsupportedSchema }
         guard let package = try? decoder.decode(Self.self, from: data) else {
             throw Failure.invalidManifest
         }
@@ -73,9 +73,10 @@ struct WallpaperPackage: Codable, Hashable, Sendable {
             return package
         }
         guard package.web == nil else { throw Failure.invalidManifest }
-        if package.schemaVersion == 2 && package.type == "aurora" {
+        if [2, 4].contains(package.schemaVersion), package.type == "aurora" {
             guard package.entrypoint.isEmpty, package.preview.isEmpty,
-                  package.aurora?.isValid == true else { throw Failure.invalidManifest }
+                  let settings = package.aurora, settings.isValid,
+                  package.schemaVersion == 4 || settings.packageSchema == 2 else { throw Failure.invalidManifest }
             return package
         }
         let allowed: [String]
@@ -131,7 +132,7 @@ struct WallpaperPackage: Codable, Hashable, Sendable {
 
         let package = try validate(manifest, appVersion: appVersion)
         do {
-            if package.schemaVersion == 2 && package.type == "aurora" {
+            if package.type == "aurora" {
                 guard try root.names(limit: 1) == ["manifest.json"] else { throw Failure.invalidTree }
                 return package
             }

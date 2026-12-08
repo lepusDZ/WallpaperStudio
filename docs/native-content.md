@@ -2,7 +2,7 @@
 
 ## Aurora packages
 
-A schema-2 Aurora is a folder ending in `.wallpaperstudio` containing exactly one single-link regular file named `manifest.json` (64 KiB maximum). No source files, shader code or preview images are loaded. The app draws a palette swatch in the gallery and renders its own bundled Metal shader for live preview and desktop use. The starter colors and shader come from the repository's existing MIT-licensed Aurora. No third-party artwork is required.
+A schema-2 Aurora is a folder ending in `.wallpaperstudio` containing exactly one single-link regular file named `manifest.json` (64 KiB maximum). No source files, shader code or preview images are loaded. The gallery samples a fixed frame of the bundled shader. Preview and desktop sessions animate the same scene. The starter colors and shader come from the repository's existing MIT-licensed Aurora. No third-party artwork is required.
 
 ```json
 {
@@ -31,9 +31,11 @@ A schema-2 Aurora is a folder ending in `.wallpaperstudio` containing exactly on
 | speed | 0.25 through 3 in increments of 0.25 | 1 |
 | intensity | 0 through 1.5 in increments of 0.05 | 1 |
 
+Schema 4 extends the same manifest-only format with optional `style` (`aurora`, `dunes`, or `ripples`) and `followsPointer` (Boolean) inside `aurora`. Classic settings still export using schema 2. Pattern and palette determine the static thumbnail. Pointer-enabled live scenes sample the pointer during active frames, in the coordinates of the preview or desktop canvas. Desktop windows remain click-through. Reduce Motion pauses previews as well as desktop animation when **Follow Reduce Motion** is enabled.
+
 Property types, ranges and shader are fixed by the app. The library stores the validated manifest as the publisher's defaults. A saved library edit overrides the whole appearance. A display can override that appearance for its assignment. Resetting the library appearance uses the current publisher defaults. Choosing **Use Library Appearance** on a display restores inheritance. Previewing a draft does not save or assign it.
 
-Importing a higher revision of the same ID and type requires approval. Its defaults replace the old defaults. UUID, favorite, local metadata edits, saved appearance and display assignments survive. Equal or older revisions and type changes are rejected. An untouched scene exports with its original manifest values. A local edition uses a content-derived ID scoped to the library entry, revision 1 and the credit “Local variant”. Re-exporting the same edition will not overwrite an existing folder. Display overrides stay local. Schema-1 video packages retain their existing format and export behavior.
+Importing a higher revision of the same ID and type requires approval. Its defaults replace the old defaults. UUID, favorite, local metadata edits, saved appearance and display assignments survive. Equal or older revisions and type changes are rejected. An untouched scene exports with its original manifest values. Edited editions use a content-derived ID scoped to the library entry and revision 1. A scene created on this Mac retains its author when exporting an edit. Edits of imported scenes use the credit “Local variant”. Re-exporting the same edition will not overwrite an existing folder. Display overrides stay local. Schema-1 video packages retain their existing format and export behavior.
 
 ## Still-image packages
 

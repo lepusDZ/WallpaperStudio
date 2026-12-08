@@ -1,9 +1,14 @@
+enum ThermalLoad: Sendable { case normal, serious, critical }
+
 struct SystemState: Equatable, Sendable {
     var systemAsleep = false
     var screensAsleep = false
     var sessionInactive = false
     var onBattery = false
     var lowPowerMode = false
+    var thermal: ThermalLoad = .normal
+    var reduceMotion = false
+    var frontmostApp: String?
 }
 
 enum FrameRateLimit: Int, Codable, CaseIterable, Sendable {
@@ -34,12 +39,14 @@ enum PerformancePolicy: Equatable, Sendable {
     case paused
 
     static func evaluate(system: SystemState, profile: PerformanceProfile,
-                         globalPlaybackEnabled: Bool, displayPaused: Bool, fullscreenCovered: Bool = false) -> Self {
-        guard globalPlaybackEnabled, !displayPaused, !fullscreenCovered, !system.systemAsleep,
+                         globalPlaybackEnabled: Bool, displayPaused: Bool, fullscreenCovered: Bool = false,
+                         pauseForApp: Bool = false, respectReduceMotion: Bool = false) -> Self {
+        guard system.thermal != .critical, !pauseForApp, !(respectReduceMotion && system.reduceMotion),
+              globalPlaybackEnabled, !displayPaused, !fullscreenCovered, !system.systemAsleep,
               !system.screensAsleep, !system.sessionInactive, !(system.lowPowerMode && profile.pauseInLowPowerMode)
         else { return .paused }
 
-        if system.lowPowerMode {
+        if system.lowPowerMode || system.thermal == .serious {
             return .reduced(profile.frameRate.capped(at: .fps15))
         }
         if system.onBattery {

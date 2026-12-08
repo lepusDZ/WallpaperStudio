@@ -23,6 +23,8 @@ final class WallpaperDisplaySession {
     func stop() { windowController.stop() }
     func setScalingMode(_ mode: WallpaperScalingMode) { windowController.surface.setScalingMode(mode) }
 
+    func setClockVisible(_ visible: Bool) { windowController.surface.setClockVisible(visible) }
+
     func setViewport(_ frame: CGRect?) { windowController.surface.setViewport(frame) }
 
     func setWebProperties(_ properties: WebProperties) {

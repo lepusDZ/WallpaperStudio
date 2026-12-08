@@ -135,6 +135,33 @@ extension WallpaperLibrary {
         return group.id
     }
 
+    func updateCollection(_ original: WallpaperCollection, title: String, members: Set<UUID>) throws {
+        guard let index = state.collections.firstIndex(of: original) else { throw LibraryActionError.stale }
+        let title = try name(title, excluding: state.collections.filter { $0.id != original.id }.map(\.name))
+        guard members.isSubset(of: Set(wallpapers.map(\.id))) else { throw LibraryActionError.selection }
+        var next = state
+        next.collections[index].name = title
+        next.collections[index].members = members
+        try commit(next)
+    }
+
+    func deleteCollection(_ id: UUID) throws {
+        func stopRotations(in assignments: inout [WallpaperDisplayAssignment]) {
+            for index in assignments.indices where assignments[index].rotation?.source == .collection(id) {
+                assignments[index].rotation = nil
+            }
+        }
+        var next = state
+        next.collections.removeAll { $0.id == id }
+        stopRotations(in: &next.assignments)
+        for index in next.displayProfiles.indices { stopRotations(in: &next.displayProfiles[index].assignments) }
+        if var previous = next.previousLayout {
+            stopRotations(in: &previous)
+            next.previousLayout = previous
+        }
+        try commit(next)
+    }
+
     enum BatchEdit {
         case favorite(Bool), tag(String), membership(UUID, Bool), move(from: UUID, to: UUID)
     }

@@ -156,9 +156,10 @@ struct RendererTests {
         let metal = try WallpaperSource.aurora.makeRenderer(for: .desktop, frame: frame, scaling: .fill)
         let canvas = try #require(metal.view as? MTKView)
         host.install(metal)
-        #expect(canvas.isPaused && !canvas.enableSetNeedsDisplay && canvas.autoResizeDrawable)
+        // A newly installed, paused Aurora still needs one drawable for its initial appearance.
+        #expect(canvas.isPaused && canvas.enableSetNeedsDisplay && canvas.autoResizeDrawable)
         host.apply(.active(.source))
-        #expect(!canvas.isPaused && canvas.preferredFramesPerSecond == 60)
+        #expect(!canvas.isPaused && !canvas.enableSetNeedsDisplay && canvas.preferredFramesPerSecond == 60)
         host.apply(.reduced(.fps30))
         #expect(canvas.preferredFramesPerSecond == 30)
         host.apply(.paused)
@@ -311,5 +312,63 @@ extension RendererTests {
         }
         handler.webView(web, start: task)
         #expect(task.events == ["response"])
+    }
+}
+
+extension RendererTests {
+    @Test func clockSurvivesRendererReplacementAndIsRemovedWithItsDesktop() {
+        let desktop = WallpaperSurface(frame: frame, role: .desktop)
+        let preview = WallpaperSurface(frame: frame, role: .preview)
+        let first = Recorder()
+        let next = Recorder()
+        desktop.install(first)
+        desktop.setClockVisible(true)
+        desktop.setClockVisible(true)
+        preview.setClockVisible(true)
+        #expect(desktop.subviews.count == 2)
+        #expect(preview.subviews.isEmpty)
+        let clock = desktop.subviews.last
+        desktop.install(next)
+        #expect(desktop.subviews.first === next.view && desktop.subviews.last === clock)
+        desktop.apply(.paused)
+        #expect(desktop.subviews.last === clock)
+        desktop.setClockVisible(false)
+        #expect(desktop.subviews.count == 1)
+        desktop.setClockVisible(true)
+        desktop.stop()
+        #expect(desktop.subviews.isEmpty)
+    }
+}
+
+extension RendererTests {
+    @Test(.enabled(if: MTLCreateSystemDefaultDevice() != nil)) func galleryCoverUsesTheAuroraPaletteAndCachesStaticPixels() async throws {
+        let cache = AuroraCoverCache()
+        var settings = AuroraSettings.defaults
+        let first = try #require(await cache.image(for: .init(settings)))
+        #expect(first.width == 384 && first.height == 216)
+        settings.speed = 2
+        let same = try #require(await cache.image(for: .init(settings)))
+        #expect(first === same)
+        settings.intensity = 0
+        let dark = try #require(await cache.image(for: .init(settings)))
+        let originalPixels = try #require(first.dataProvider?.data) as Data
+        let darkPixels = try #require(dark.dataProvider?.data) as Data
+        #expect(originalPixels != darkPixels)
+    }
+}
+
+extension RendererTests {
+    @Test(.enabled(if: MTLCreateSystemDefaultDevice() != nil)) func eachSceneTemplateRendersDistinctCoverPixelsWithTheSameColors() async throws {
+        let cache = AuroraCoverCache()
+        var results = Set<Data>()
+        for style in SceneStyle.allCases {
+            var settings = AuroraSettings.defaults
+            settings.style = style
+            let image = try #require(await cache.image(for: .init(settings)))
+            results.insert(try #require(image.dataProvider?.data) as Data)
+            settings.followsPointer = true
+            #expect(await cache.image(for: .init(settings)) === image)
+        }
+        #expect(results.count == SceneStyle.allCases.count)
     }
 }

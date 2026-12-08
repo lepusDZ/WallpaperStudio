@@ -38,6 +38,7 @@ struct DisplayIdentity: Codable, Equatable, Hashable, Sendable {
 
 struct WallpaperDisplayAssignment: Codable, Equatable, Hashable, Sendable {
     var displayIdentity: DisplayIdentity
+    var rotation: WallpaperRotation?
     var span: SpanMembership?
     var videoCrop: Double?
     var scalingOverride: WallpaperScalingMode?
@@ -50,6 +51,18 @@ struct WallpaperDisplayAssignment: Codable, Equatable, Hashable, Sendable {
     ) {
         self.displayIdentity = displayIdentity
         self.wallpaperID = wallpaperID
+    }
+
+    func applyingAppearance(to wallpaper: Wallpaper) -> Wallpaper {
+        var item = wallpaper
+        if let mode = scalingOverride { item.scalingMode = mode }
+        if let crop = videoCrop, item.type == .video {
+            var appearance = item.videoAppearance
+            appearance.zoom = crop
+            item.videoOverride = appearance
+        }
+        if let settings = auroraOverride { item.auroraOverride = settings }
+        return item
     }
 
     func encode(
@@ -65,6 +78,7 @@ struct WallpaperDisplayAssignment: Codable, Equatable, Hashable, Sendable {
             forKey: .displayIdentity
         )
 
+        try container.encodeIfPresent(rotation, forKey: .rotation)
         try container.encodeIfPresent(videoCrop, forKey: .videoCrop)
         try container.encodeIfPresent(span, forKey: .span)
         try container.encodeIfPresent(scalingOverride, forKey: .scalingOverride)
@@ -83,6 +97,7 @@ struct WallpaperDisplayAssignment: Codable, Equatable, Hashable, Sendable {
                 keyedBy: CodingKeys.self
             )
 
+        rotation = try container.decodeIfPresent(WallpaperRotation.self, forKey: .rotation)
         let crop = try container.decodeIfPresent(Double.self, forKey: .videoCrop)
         videoCrop = crop.flatMap { (1...3).contains($0) ? $0 : nil }
         span = try container.decodeIfPresent(SpanMembership.self, forKey: .span)
@@ -118,14 +133,14 @@ struct WallpaperDisplayAssignment: Codable, Equatable, Hashable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case displayIdentity
         case displayID
-        case span, scalingOverride, videoCrop
+        case span, scalingOverride, videoCrop, rotation
         case auroraOverride
         case wallpaperID
     }
 }
 
 struct WallpaperLibraryState: Codable, Equatable, Sendable {
-    static let currentSchemaVersion = 5
+    static let currentSchemaVersion = 7
     static let quickLimit = 6
 
     var schemaVersion: Int

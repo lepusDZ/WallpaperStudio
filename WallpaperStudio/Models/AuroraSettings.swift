@@ -32,6 +32,10 @@ struct AuroraSettings: Codable, Hashable, Sendable {
         intensity: intensityProperty.defaultValue
     )
 
+    var style: SceneStyle = .aurora
+    var followsPointer = false
+    var packageSchema: Int { style == .aurora && !followsPointer ? 2 : 4 }
+
     var violet: RGB
     var teal: RGB
     var speed: Double
@@ -40,5 +44,62 @@ struct AuroraSettings: Codable, Hashable, Sendable {
     var isValid: Bool {
         violet.isValid && teal.isValid
             && Self.speedProperty.accepts(speed) && Self.intensityProperty.accepts(intensity)
+    }
+}
+
+extension AuroraSettings {
+    private enum CodingKeys: String, CodingKey { case violet, teal, speed, intensity, style, followsPointer }
+
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        violet = try fields.decode(RGB.self, forKey: .violet)
+        teal = try fields.decode(RGB.self, forKey: .teal)
+        speed = try fields.decode(Double.self, forKey: .speed)
+        intensity = try fields.decode(Double.self, forKey: .intensity)
+        style = try fields.decodeIfPresent(SceneStyle.self, forKey: .style) ?? .aurora
+        followsPointer = try fields.decodeIfPresent(Bool.self, forKey: .followsPointer) ?? false
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var fields = encoder.container(keyedBy: CodingKeys.self)
+        try fields.encode(violet, forKey: .violet)
+        try fields.encode(teal, forKey: .teal)
+        try fields.encode(speed, forKey: .speed)
+        try fields.encode(intensity, forKey: .intensity)
+        // Preserve the original representation and content-derived IDs for classic scenes.
+        if style != .aurora { try fields.encode(style, forKey: .style) }
+        if followsPointer { try fields.encode(true, forKey: .followsPointer) }
+    }
+}
+
+enum SceneStyle: String, Codable, CaseIterable, Identifiable, Sendable {
+    case aurora, dunes, ripples
+    var id: Self { self }
+    var title: String {
+        switch self {
+        case .aurora: "Aurora"
+        case .dunes: "Dunes"
+        case .ripples: "Ripples"
+        }
+    }
+
+    var shaderIndex: Float {
+        switch self {
+        case .aurora: 0
+        case .dunes: 1
+        case .ripples: 2
+        }
+    }
+
+    var preset: AuroraSettings {
+        switch self {
+        case .aurora: .defaults
+        case .dunes:
+            AuroraSettings(style: self, violet: .init(red: 0.90, green: 0.54, blue: 0.29),
+                           teal: .init(red: 0.46, green: 0.21, blue: 0.38), speed: 0.75, intensity: 1)
+        case .ripples:
+            AuroraSettings(style: self, violet: .init(red: 0.06, green: 0.36, blue: 0.51),
+                           teal: .init(red: 0.35, green: 0.85, blue: 0.72), speed: 1, intensity: 1)
+        }
     }
 }

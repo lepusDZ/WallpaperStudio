@@ -9,7 +9,7 @@ enum WallpaperType: String, CaseIterable, Codable, Hashable, Sendable {
     var displayName: String {
         switch self {
         case .web: "Local web wallpaper"
-        case .aurora: "Animated gradient"
+        case .aurora: "Metal scene"
         case .image: "Image"
         case .video: "Video"
         }
@@ -129,14 +129,7 @@ struct Wallpaper: Identifiable, Codable, Hashable, Sendable {
         }
         guard contentID != nil, let author else { return }
         let credit = try Self.cleaned(author, limit: 160)
-        var unique: [String] = []
-        for tag in tags {
-            let value = try Self.cleaned(tag, limit: 40)
-            if !unique.contains(where: { $0.caseInsensitiveCompare(value) == .orderedSame }) {
-                unique.append(value)
-            }
-        }
-        guard unique.count <= 16 else { throw WallpaperLibraryError.tooManyTags }
+        let unique = try Self.cleanedTags(tags)
         if self.author != credit {
             self.author = credit
             localEdits.insert(.author)
@@ -155,7 +148,21 @@ struct Wallpaper: Identifiable, Codable, Hashable, Sendable {
         if contentID != nil { localEdits.insert(.tags) }
     }
 
-    private static func cleaned(_ value: String, limit: Int) throws -> String {
+    var authoredSceneID: String { "local.wallpaperstudio.s" + id.uuidString.lowercased() }
+
+    static func cleanedTags(_ tags: [String]) throws -> [String] {
+        var unique: [String] = []
+        for tag in tags {
+            let value = try Self.cleaned(tag, limit: 40)
+            if !unique.contains(where: { $0.caseInsensitiveCompare(value) == .orderedSame }) {
+                unique.append(value)
+            }
+        }
+        guard unique.count <= 16 else { throw WallpaperLibraryError.tooManyTags }
+        return unique
+    }
+
+    static func cleaned(_ value: String, limit: Int) throws -> String {
         let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, text.utf8.count <= limit, text.rangeOfCharacter(from: .controlCharacters) == nil
         else { throw WallpaperLibraryError.invalidText(limit) }

@@ -19,12 +19,13 @@ private struct PreviewIdentity: Hashable {
 struct ContentView: View {
     @ObservedObject var engine: WallpaperEngine
     @ObservedObject var library: WallpaperLibrary
+    @ObservedObject var rotation: WallpaperRotationController
     let onImport: () -> Void
     let onImportPackage: () -> Void
     let onDropFiles: ([URL]) -> Void
     let onDuplicate: (Wallpaper) -> Void
     let onReveal: (Wallpaper) -> Void
-    let onExport: (Wallpaper) -> Void
+    let onExport: (Wallpaper, VideoPackageOptions?) -> Bool
     let onApply: (UUID, DisplayID) -> Void
     let onClear: (DisplayID) -> Void
     let onRepair: (Wallpaper) -> Void
@@ -37,12 +38,15 @@ struct ContentView: View {
     let thumbnailURL: (Wallpaper) -> URL?
     let assetURL: (Wallpaper) throws -> URL
 
+    @State private var exportingVideo: Wallpaper?
+    @State private var creatingScene: SceneCreationDraft?
     @State private var sceneDraft: AuroraSettings?
     @State private var selection = LibrarySelection()
     @State private var query = ""
     @State private var sortByName = false
     @AppStorage("studio.showInspector") private var showInspector = true
     @State private var showDisplays = false
+    @State private var rotationDisplay: DisplayDescriptor?
     @State private var requestedDisplay: DisplayDescriptor?
     @State private var pendingRemoval: Wallpaper?
 
@@ -50,27 +54,82 @@ struct ContentView: View {
     @State private var aspect = LibraryAspect.any
     @State private var edge = 0
     @State private var showStorage = false
+    @State private var selectingTidalLines = false
     @State private var typeFilter: WallpaperType?
     @AppStorage("studio.gridWidth") private var gridWidth = 205.0
     @State private var multi = false
     @State private var marks = Set<UUID>()
     @State private var name = ""
+    @State private var collectionDraft: CollectionDraft?
+    @State private var deletingCollection: WallpaperCollection?
     @State private var profileName = ""
+    @State private var editingProfileID: UUID?
+    @State private var showProfileName = false
     @State private var confirmBatch = false
     @State private var undoEdit: (before: WallpaperLibraryState, after: WallpaperLibraryState)?
     @State private var editing: Wallpaper?
     @State private var editError: String?
 
-    var body: some View {
+    private var sectionTitle: String {
+        switch section {
+        case .all: "All Wallpapers"
+        case .favorites: "Favorites"
+        case .recent: "Recently Applied"
+        case .starters: "Starters"
+        case .collection(let id): library.state.collections.first { $0.id == id }?.name ?? "Collection"
+        }
+    }
+
+    private var librarySidebar: some View {
+        List(selection: $section) {
+            Section("Library") {
+                Label("All Wallpapers", systemImage: "photo.stack").tag(LibrarySection.all)
+                Label("Favorites", systemImage: "heart").tag(LibrarySection.favorites)
+                Label("Recently Applied", systemImage: "clock").tag(LibrarySection.recent)
+                Label("Starters", systemImage: "sparkles").tag(LibrarySection.starters)
+            }
+            if !library.state.collections.isEmpty {
+                Section("Collections") {
+                    ForEach(library.state.collections) { collection in
+                        Label(collection.name, systemImage: "folder").tag(LibrarySection.collection(collection.id))
+                            .contextMenu {
+                                Button("Edit Collection…") {
+                                    collectionDraft = .init(original: collection, members: collection.members)
+                                }
+                                Button("Delete Collection…", role: .destructive) { deletingCollection = collection }
+                            }
+                    }
+                }
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            VStack(alignment: .leading, spacing: 12) {
+                Button("New Collection…", systemImage: "folder.badge.plus") {
+                    collectionDraft = .init(original: nil, members: multi ? marks : [])
+                }
+                Button("Displays & Rotation", systemImage: "display.2") { showDisplays = true }
+            }
+            .buttonStyle(.plain).padding(12).frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .navigationSplitViewColumnWidth(min: 155, ideal: 190, max: 240)
+    }
+
+    private var libraryBrowser: some View {
         let items = library.state.items(in: section, query: query, type: typeFilter, aspect: aspect, minimumLongEdge: edge, sortByName: sortByName)
-        NavigationStack {
+        return NavigationSplitView {
+            librarySidebar
+        } detail: {
             libraryGrid(items)
+                .navigationTitle(sectionTitle)
                 .dropDestination(for: URL.self, isEnabled: library.transferTask == nil) { urls, _ in
                     onDropFiles(urls)
                 }
         }
         .searchable(text: $query, placement: .toolbar, prompt: "Search wallpapers")
-        .inspector(isPresented: $showInspector) {
+        .inspector(isPresented: Binding(
+            get: { showInspector && selection.wallpaperID != nil && section != .starters },
+            set: { showInspector = $0 }
+        )) {
             Group {
                 if let id = selection.wallpaperID, let wallpaper = library.wallpaper(withID: id) {
                     inspector(wallpaper)
@@ -81,7 +140,9 @@ struct ContentView: View {
             .inspectorColumnWidth(min: 280, ideal: 330, max: 440)
         }
         .toolbar {
-            Button("Displays", systemImage: "display.2") { showDisplays = true }
+            Button("Displays & Rotation", systemImage: "display.2") { showDisplays = true }
+                .keyboardShortcut("d", modifiers: [.command, .shift])
+                .help("Manage displays, rotations, and saved layouts")
             if let task = library.transferTask {
                 if let progress = library.importProgress {
                     Text(progress).font(.caption).foregroundStyle(.secondary)
@@ -92,17 +153,23 @@ struct ContentView: View {
                     Button("Import Media…", action: onImport)
                     Button("Import Package…", action: onImportPackage)
                     Divider()
-                    Button("Add Aurora Variant", action: addAurora)
+                    Button("Create Scene…") { creatingScene = .init(template: .aurora) }
                     Button("Add Tidal Lines", action: addWebDemo)
                 }
             }
             SettingsLink { Label("Settings", systemImage: "gearshape") }
             Button("Wallpaper Details", systemImage: "sidebar.trailing") { showInspector.toggle() }
+                .disabled(selection.wallpaperID == nil || section == .starters)
                 .help("Show or hide wallpaper details")
         }
         .onChange(of: items.map(\.id), initial: true) { _, ids in
             marks.formIntersection(ids)
             if !ids.contains(where: { $0 == selection.wallpaperID }) { selection.select(ids.first) }
+        }
+        .onChange(of: library.transferTask == nil) { _, finished in
+            guard finished, selectingTidalLines else { return }
+            selectingTidalLines = false
+            if let demo = library.wallpapers.first(where: { $0.bundledWebDemo == true }) { openPreview(demo) }
         }
         .onChange(of: multi) { _, enabled in if !enabled { marks.removeAll() } }
         .onChange(of: selection.wallpaperID) { _, _ in sceneDraft = nil }
@@ -113,7 +180,42 @@ struct ContentView: View {
             }
         }
         .onDisappear { selection.previewID = nil }
+    }
+
+    var body: some View {
+        libraryBrowser
         .sheet(item: $library.importReport) { ImportSummary(report: $0, retry: onDropFiles) }
+        .sheet(item: $exportingVideo) { item in
+            VideoPackageEditor(item: item, assetURL: assetURL) { onExport(item, $0) }
+        }
+        .sheet(item: $creatingScene) { draft in
+            SceneCreator(draft: draft, policy: engine.previewPolicy) { title, credit, tags, settings in
+                let item = try library.createScene(title: title, author: credit, tags: tags, settings: settings)
+                requestedDisplay = nil
+                multi = false
+                openPreview(item)
+            }
+        }
+        .sheet(item: $collectionDraft) { draft in
+            CollectionEditor(library: library, draft: draft) { id in
+                query = ""
+                clearFilters()
+                section = .collection(id)
+                multi = false
+            }
+        }
+        .alert("Delete Collection?", isPresented: Binding(get: { deletingCollection != nil },
+            set: { if !$0 { deletingCollection = nil } }), presenting: deletingCollection) { collection in
+            Button("Delete Collection", role: .destructive) {
+                perform {
+                    try library.deleteCollection(collection.id)
+                    if section == .collection(collection.id) { section = .all }
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { collection in
+            Text("Your wallpapers stay in the library. Rotations using “\(collection.name)” will stop.")
+        }
         .sheet(item: $editing) { item in
             WallpaperEditor(item: item) { title, author, tags in
                 guard let current = library.wallpaper(withID: item.id), current.hasSameMedia(as: item)
@@ -150,17 +252,12 @@ struct ContentView: View {
     private func libraryGrid(_ items: [Wallpaper]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                if library.wallpapers.isEmpty {
+                if section == .starters {
+                    Text("Starters").font(.headline)
+                } else if library.wallpapers.isEmpty {
                     Text("Library").font(.headline)
                 } else {
-                    Picker("Library", selection: $section) {
-                        Text("All").tag(LibrarySection.all)
-                        Text("Favorites").tag(LibrarySection.favorites)
-                        Text("Recent").tag(LibrarySection.recent)
-                        Text("Browse Starters").tag(LibrarySection.starters)
-                        ForEach(library.state.collections) { Text($0.name).tag(LibrarySection.collection($0.id)) }
-                    }.labelsHidden()
-                    Menu("View") {
+                    Menu("View Options", systemImage: "line.3.horizontal.decrease") {
                         Picker("Type", selection: $typeFilter) {
                             Text("Any type").tag(nil as WallpaperType?)
                             ForEach(WallpaperType.allCases, id: \.self) { Text($0.displayName).tag(Optional($0)) }
@@ -181,7 +278,9 @@ struct ContentView: View {
                         }
                         Toggle("Select Multiple", isOn: $multi).keyboardShortcut("m", modifiers: [.command, .shift])
                     }
+                    if hasFilters { Button("Clear Filters") { clearFilters() } }
                     Spacer()
+                    Button(multi ? "Done Selecting" : "Select") { multi.toggle() }
                     Picker("Sort by", selection: $sortByName) {
                         Text("Date added").tag(false)
                         Text("Name").tag(true)
@@ -190,24 +289,23 @@ struct ContentView: View {
                 }
             }
             .padding()
-            if multi { batchBar(items) }
+            if multi && section != .starters { batchBar(items) }
             if section == .starters {
-                VStack(alignment: .leading) {
-                    Button("Add Aurora Variant", action: addAurora)
-                    Button("Browse Tidal Lines", action: addWebDemo)
-                }.padding()
+                WallpaperStarters(hasTidalLines: library.wallpapers.contains { $0.bundledWebDemo == true },
+                                  createScene: { creatingScene = .init(template: $0) }, openTidalLines: addWebDemo, query: query)
+                    .disabled(library.transferTask != nil)
             } else if library.wallpapers.isEmpty {
                 ContentUnavailableView {
                     Label("No Wallpapers", systemImage: "photo.on.rectangle")
                 } description: {
-                    Text("Imported media stays on this Mac. Use the menu bar to change or pause your wallpaper.")
+                    Text("Drop a photo or video here, or try a built-in wallpaper.")
                 } actions: {
                     VStack(spacing: 10) {
                         HStack {
-                            Button("Import Media…", action: onImport)
+                            Button("Import Media…", action: onImport).buttonStyle(.borderedProminent)
                             Button("Import Package…", action: onImportPackage)
                         }
-                        Button("Add Aurora", action: addAurora)
+                        Button("Create Scene…") { creatingScene = .init(template: .aurora) }
                         Button("Add Tidal Lines", action: addWebDemo)
                     }
                     .disabled(library.transferTask != nil)
@@ -215,9 +313,16 @@ struct ContentView: View {
             } else if items.isEmpty && section == .favorites && query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 ContentUnavailableView("No Favorites", systemImage: "heart",
                                        description: Text("Select the heart on a wallpaper to add it here."))
+            } else if items.isEmpty, case let .collection(id) = section, !hasFilters, query.isEmpty,
+                      let collection = library.state.collections.first(where: { $0.id == id }) {
+                ContentUnavailableView {
+                    Label("Empty Collection", systemImage: "folder")
+                } actions: {
+                    Button("Choose Wallpapers…") { collectionDraft = .init(original: collection, members: collection.members) }
+                }
             } else if items.isEmpty && query.isEmpty {
                 ContentUnavailableView("No Matching Wallpapers", systemImage: "photo.stack",
-                                       description: Text("Choose another library section or adjust the filters in View."))
+                                       description: Text("Choose another section in the sidebar or adjust View Options."))
             } else if items.isEmpty {
                 ContentUnavailableView.search(text: query)
             } else {
@@ -247,8 +352,14 @@ struct ContentView: View {
         .frame(minWidth: 370, maxWidth: .infinity, minHeight: 360, maxHeight: .infinity, alignment: .topLeading)
     }
 
+    private var hasFilters: Bool { typeFilter != nil || aspect != .any || edge != 0 }
+
     private func resetFilters() {
         section = .all
+        clearFilters()
+    }
+
+    private func clearFilters() {
         typeFilter = nil
         aspect = .any
         edge = 0
@@ -270,13 +381,13 @@ struct ContentView: View {
         HStack {
             Button("Select All") { marks = Set(items.map(\.id)) }.keyboardShortcut("a")
             Text("\(marks.count) selected")
-            TextField("Tag or collection name", text: $name)
+            TextField("Tag name", text: $name)
             Menu("Actions") {
                 Button("Favorite") { batch(.favorite(true)) }
                 Button("Unfavorite") { batch(.favorite(false)) }
                 Button("Add Tag") { batch(.tag(name)) }
-                Button("Create Collection") {
-                    perform { section = .collection(try library.createCollection(name, members: marks)) }
+                Button("Create Collection…") {
+                    collectionDraft = .init(original: nil, members: marks)
                 }
                 ForEach(library.state.collections) { collection in
                     Menu(collection.name) {
@@ -299,33 +410,26 @@ struct ContentView: View {
 
     private func addWebDemo() {
         if let demo = library.wallpapers.first(where: { $0.bundledWebDemo == true }) {
-            query = ""
-            resetFilters()
-            selection.select(demo.id)
-            selection.previewID = demo.id
-            showInspector = true
+            openPreview(demo)
         } else if let url = WebContent.demoURL {
+            selectingTidalLines = true
             onDropFiles([url])
         } else {
             editError = "The bundled Tidal Lines package is missing."
         }
     }
 
+    private func openPreview(_ item: Wallpaper) {
+        query = ""
+        resetFilters()
+        selection.select(item.id)
+        selection.previewID = item.id
+        showInspector = true
+    }
+
     private func setWebProperties(_ value: WebProperties, for id: UUID) {
         do { engine.updateWallpaper(try library.updateWebProperties(value, for: id)) }
         catch { editError = error.localizedDescription }
-    }
-
-    private func addAurora() {
-        do {
-            let item = try library.addAurora()
-            query = ""
-            resetFilters()
-            requestedDisplay = nil
-            selection.select(item.id)
-            selection.previewID = item.id
-            showInspector = true
-        } catch { editError = error.localizedDescription }
     }
 
     private func assignedDisplays(_ wallpaper: Wallpaper) -> [DisplayDescriptor] {
@@ -345,6 +449,12 @@ struct ContentView: View {
         }
         Button(wallpaper.contentID == nil ? "Rename…" : "Edit Details…") { editing = wallpaper }
         Button(wallpaper.isFavorite ? "Remove from Favorites" : "Add to Favorites") { toggleFavorite(wallpaper) }
+        if wallpaper.type == .aurora {
+            Button("Save as New Scene…") {
+                let settings = selection.wallpaperID == wallpaper.id ? sceneDraft ?? wallpaper.auroraSettings : wallpaper.auroraSettings
+                creatingScene = .init(copying: wallpaper, settings: settings)
+            }
+        }
         if wallpaper.type != .aurora {
             Divider()
             Button("Show in Finder") { onReveal(wallpaper) }.disabled(missing)
@@ -352,7 +462,10 @@ struct ContentView: View {
                 Button("Duplicate") { onDuplicate(wallpaper) }.disabled(missing || library.transferTask != nil)
             }
         }
-        Button("Export Package…") { onExport(wallpaper) }.disabled(missing || library.transferTask != nil)
+        Button("Export Package…") {
+            if wallpaper.type == .video && wallpaper.package == nil { exportingVideo = wallpaper }
+            else { _ = onExport(wallpaper, nil) }
+        }.disabled(missing || library.transferTask != nil)
         Divider()
         Button("Remove from Library…", role: .destructive) { pendingRemoval = wallpaper }
     }
@@ -381,7 +494,7 @@ struct ContentView: View {
                     Button {
                         selection.previewID = wallpaper.id
                     } label: {
-                        WallpaperThumbnailView(thumbnailURL: thumbnailURL(wallpaper), settings: wallpaper.auroraSettings)
+                        WallpaperThumbnailView(thumbnailURL: thumbnailURL(wallpaper), settings: sceneDraft ?? wallpaper.auroraSettings)
                             .clipShape(.rect(cornerRadius: 6))
                             .overlay {
                                 Image(systemName: "play.fill").foregroundStyle(.white)
@@ -423,8 +536,10 @@ struct ContentView: View {
                 }
                 if wallpaper.type == .aurora {
                     if let scene = wallpaper.scenePackage {
-                        LabeledContent("Package", value: scene.id)
-                        LabeledContent("Revision", value: String(scene.revision))
+                        DisclosureGroup("Package details") {
+                            LabeledContent("Package", value: scene.id)
+                            LabeledContent("Revision", value: String(scene.revision))
+                        }
                     }
                     AuroraControls(item: wallpaper, preview: { sceneDraft = $0 }) { settings in
                         do {
@@ -546,13 +661,11 @@ struct ContentView: View {
 
     private var displaySheet: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Displays").font(.title2.bold())
+            Text("Displays & Rotation").font(.title2.bold())
             if engine.displays.isEmpty {
                 ContentUnavailableView("No Connected Displays", systemImage: "display")
             } else {
                 DisplayArrangement(displays: engine.displays)
-                Text("Animated displays use independent playback clocks. Synchronization is best effort.")
-                    .font(.caption).foregroundStyle(.secondary)
                 List(engine.displays) { display in
                     let wallpaper = engine.wallpaperAssignments[display.id].flatMap { library.wallpaper(withID: $0.id) }
                     let assignment = library.assignments.first { $0.displayIdentity.persistentID == display.id.rawValue }
@@ -565,34 +678,51 @@ struct ContentView: View {
                         }
                         VStack(alignment: .leading) {
                             Text(display.name).font(.headline)
-                            Text(wallpaper?.title ?? "Unassigned").foregroundStyle(.secondary)
+                            Text(wallpaper?.title ?? "macOS desktop").foregroundStyle(.secondary)
+                            if assignment?.rotation != nil {
+                                if let issue = rotation.issues[display.id] {
+                                    Text(issue).font(.caption).foregroundStyle(.secondary)
+                                } else if let date = rotation.nextChange[display.id] {
+                                    Text("Next change at \(date, format: .dateTime.hour().minute())").font(.caption)
+                                } else { Text("Rotation paused").font(.caption) }
+                            }
                         }
                         Spacer()
-                        if wallpaper?.type == .video, assignment?.span == nil {
-                            Menu("Crop") {
-                                Button("Wallpaper Default") { perform { try onLayout(.crop(display.id, nil)) } }
-                                ForEach([1.0, 1.5, 2.0, 3.0], id: \.self) { zoom in
-                                    Button("\(zoom.formatted())×") { perform { try onLayout(.crop(display.id, zoom)) } }
+                        if assignment?.rotation != nil {
+                            Button("Next", systemImage: "forward.end") { perform { try rotation.advance(display.id) } }
+                                .disabled(rotation.nextChange[display.id] == nil)
+                        }
+                        Button(assignment?.rotation == nil ? "Set Up Rotation…" : "Edit Rotation…") {
+                            rotationDisplay = display
+                        }.disabled(assignment?.span != nil)
+                        Menu("Options", systemImage: "ellipsis.circle") {
+                            Button("Change Wallpaper") {
+                                requestedDisplay = display
+                                query = ""
+                                resetFilters()
+                                if let wallpaper { selection.select(wallpaper.id) }
+                                showInspector = true
+                                showDisplays = false
+                            }
+                            if wallpaper?.type == .video, assignment?.span == nil {
+                                Menu("Crop") {
+                                    Button("Wallpaper Default") { perform { try onLayout(.crop(display.id, nil)) } }
+                                    ForEach([1.0, 1.5, 2.0, 3.0], id: \.self) { zoom in
+                                        Button("\(zoom.formatted())×") { perform { try onLayout(.crop(display.id, zoom)) } }
+                                    }
                                 }
                             }
-                        }
-                        if assignment?.span == nil && (wallpaper?.type == .video || wallpaper?.type == .image) {
-                            Menu("Scaling") {
-                                Button("Wallpaper Default") { perform { try onLayout(.scale(display.id, nil)) } }
-                                ForEach(WallpaperScalingMode.allCases, id: \.self) { mode in
-                                    Button(mode.displayName) { perform { try onLayout(.scale(display.id, mode)) } }
+                            if assignment?.span == nil && (wallpaper?.type == .video || wallpaper?.type == .image) {
+                                Menu("Scaling") {
+                                    Button("Wallpaper Default") { perform { try onLayout(.scale(display.id, nil)) } }
+                                    ForEach(WallpaperScalingMode.allCases, id: \.self) { mode in
+                                        Button(mode.displayName) { perform { try onLayout(.scale(display.id, mode)) } }
+                                    }
                                 }
                             }
-                        }
-                        Button("Change Wallpaper") {
-                            requestedDisplay = display
-                            query = ""
-                            resetFilters()
-                            if let wallpaper { selection.select(wallpaper.id) }
-                            showInspector = true
-                            showDisplays = false
-                        }
-                        Button("Clear Wallpaper") { onClear(display.id) }.disabled(wallpaper == nil)
+                            Divider()
+                            Button("Clear Wallpaper") { onClear(display.id) }.disabled(wallpaper == nil)
+                        }.menuStyle(.borderlessButton).labelStyle(.iconOnly).fixedSize()
                     }
                     .padding(.vertical, 5)
                 }
@@ -600,13 +730,21 @@ struct ContentView: View {
             if let editError { Text(editError).foregroundStyle(.red) }
             HStack {
                 Spacer()
-                TextField("Profile name", text: $profileName)
-                Button("Save Profile") { perform { try library.saveProfile(profileName) } }
                 Menu("Layouts") {
+                    Button("Save Current Layout…") {
+                        profileName = ""
+                        editingProfileID = nil
+                        showProfileName = true
+                    }.disabled(engine.displays.isEmpty)
+                    Divider()
                     ForEach(library.state.displayProfiles) { profile in
                         Menu(profile.name) {
                             Button("Apply") { perform { try onLayout(.profile(profile.id)) } }
-                            Button("Rename to Entered Name") { perform { try library.saveProfile(profileName, renaming: profile.id) } }
+                            Button("Rename…") {
+                                profileName = profile.name
+                                editingProfileID = profile.id
+                                showProfileName = true
+                            }
                         }
                     }
                     Button("Restore Previous Layout") { perform { try onLayout(.restore) } }
@@ -616,6 +754,15 @@ struct ContentView: View {
                 Button("Done") { showDisplays = false }.keyboardShortcut(.defaultAction)
             }
         }
-        .padding().frame(width: 800, height: 485)
+        .padding().frame(minWidth: 610, idealWidth: 680, minHeight: 430, idealHeight: 480)
+        .alert(editingProfileID == nil ? "Save Display Layout" : "Rename Display Layout", isPresented: $showProfileName) {
+            TextField("Layout name", text: $profileName)
+            Button("Cancel", role: .cancel) {}
+            Button("Save") { perform { try library.saveProfile(profileName, renaming: editingProfileID) } }
+                .disabled(profileName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+        .sheet(item: $rotationDisplay) { display in
+            RotationEditor(display: display, library: library, controller: rotation)
+        }
     }
 }

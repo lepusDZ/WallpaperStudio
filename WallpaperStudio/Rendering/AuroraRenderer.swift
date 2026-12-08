@@ -42,6 +42,20 @@ struct AuroraClock {
     }
 }
 
+enum ScenePointer {
+    // Map AppKit points through the display's viewport into the shared, top-down scene.
+    static func offset(at point: CGPoint, bounds: CGRect, flipped: Bool,
+                       viewport: SIMD4<Float>) -> SIMD2<Float> {
+        guard bounds.width > 0, bounds.height > 0 else { return .zero }
+        let x = Float((point.x - bounds.minX) / bounds.width)
+        let y = Float((point.y - bounds.minY) / bounds.height)
+        let u = viewport.x + x * viewport.z
+        let v = viewport.y + (flipped ? y : 1 - y) * viewport.w
+        guard (0...1).contains(u), (0...1).contains(v) else { return .zero }
+        return SIMD2(u * 2 - 1, v * 2 - 1)
+    }
+}
+
 enum AuroraError: LocalizedError {
     case device, shader, command
 
@@ -95,14 +109,18 @@ final class AuroraRenderer: NSObject, WallpaperRenderer, MTKViewDelegate {
     private var clock = AuroraClock()
     private var settings = AuroraSettings.defaults
 
-    // Three float4 values match the Metal uniform layout on all supported targets.
+    // Five float4 values match the Metal uniform layout on all supported targets.
     private struct Uniforms {
         var frame: SIMD4<Float>
         var firstColor: SIMD4<Float>
         var secondColor: SIMD4<Float>
         var viewport: SIMD4<Float>
+        var interaction: SIMD4<Float>
     }
-    private var viewport = SIMD4<Float>(0, 0, 1, 1)
+    private var needsStillFrame = true
+    private var viewport = SIMD4<Float>(0, 0, 1, 1) {
+        didSet { if oldValue != viewport { invalidateStillFrame() } }
+    }
     private let slots = DispatchSemaphore(value: 2)
     private var drawableSize: CGSize
     var view: NSView { canvas }
@@ -129,9 +147,12 @@ final class AuroraRenderer: NSObject, WallpaperRenderer, MTKViewDelegate {
         clock.setRunning(rate != nil, at: CACurrentMediaTime())
         if let rate {
             if canvas.preferredFramesPerSecond != rate { canvas.preferredFramesPerSecond = rate }
+            canvas.enableSetNeedsDisplay = false
             canvas.isPaused = false
         } else {
             canvas.isPaused = true
+            canvas.enableSetNeedsDisplay = true
+            if needsStillFrame { canvas.needsDisplay = true }
         }
     }
 
@@ -149,6 +170,7 @@ final class AuroraRenderer: NSObject, WallpaperRenderer, MTKViewDelegate {
         guard next != settings else { return }
         clock.setSpeed(next.speed, at: CACurrentMediaTime())
         settings = next
+        invalidateStillFrame()
     }
 
     // There is no source rectangle to crop. The shader fills the current drawable.
@@ -168,10 +190,16 @@ final class AuroraRenderer: NSObject, WallpaperRenderer, MTKViewDelegate {
 
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
         drawableSize = size
+        invalidateStillFrame()
+    }
+
+    private func invalidateStillFrame() {
+        needsStillFrame = true
+        if canvas.isPaused { canvas.needsDisplay = true }
     }
 
     func draw(in view: MTKView) {
-        guard let resources, !view.isPaused, view.window != nil,
+        guard let resources, (!view.isPaused || needsStillFrame), view.window != nil,
               drawableSize.width > 0, drawableSize.height > 0,
               slots.wait(timeout: .now()) == .success else { return }
 
@@ -188,12 +216,18 @@ final class AuroraRenderer: NSObject, WallpaperRenderer, MTKViewDelegate {
         // Use the acquired texture's pixels, even during a backing-scale transition.
         let first = settings.violet
         let second = settings.teal
+        var pointer = SIMD2<Float>.zero
+        if settings.followsPointer, !view.isPaused, let window = view.window {
+            let local = view.convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil)
+            pointer = ScenePointer.offset(at: local, bounds: view.bounds, flipped: view.isFlipped, viewport: viewport)
+        }
         var uniforms = Uniforms(
             frame: SIMD4(Float(drawable.texture.width), Float(drawable.texture.height),
                          clock.phase(at: CACurrentMediaTime()), Float(settings.intensity)),
             firstColor: SIMD4(Float(first.red), Float(first.green), Float(first.blue), 0),
             secondColor: SIMD4(Float(second.red), Float(second.green), Float(second.blue), 0),
-            viewport: viewport
+            viewport: viewport,
+            interaction: SIMD4(pointer.x, pointer.y, settings.style.shaderIndex, 0)
         )
         encoder.setRenderPipelineState(resources.pipeline)
         encoder.setFragmentBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)
@@ -206,6 +240,7 @@ final class AuroraRenderer: NSObject, WallpaperRenderer, MTKViewDelegate {
             let message = buffer.error?.localizedDescription ?? "Metal failed to render Aurora."
             Task { @MainActor [weak self] in self?.fail(message) }
         }
+        needsStillFrame = false
         command.present(drawable)
         submitted = true
         command.commit()

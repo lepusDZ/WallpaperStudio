@@ -8,16 +8,22 @@ final class WallpaperEngine: ObservableObject {
 
     private let displayManager: DisplayManager
     private let wallpaperStorage: WallpaperStorage
+    private let showSession: (WallpaperDisplaySession) -> Void
 
     private let systemMonitor = SystemStateMonitor()
     private let defaults: UserDefaults
     private static let profilesKey = "performanceProfiles"
     @Published private(set) var profiles: PerformanceProfiles
 
+    @Published private(set) var pausedApps: [String: String]
+    @Published private(set) var respectReduceMotion: Bool
+    @Published private(set) var showClock: Bool
+
     private var displaySessions:
         [DisplayID: WallpaperDisplaySession] = [:]
 
 
+    var onPolicyChange: (() -> Void)?
     var onDisplayTopologyChange:
         (@MainActor ([DisplayDescriptor]) -> Void)?
 
@@ -50,12 +56,17 @@ final class WallpaperEngine: ObservableObject {
     init(
         displayManager: DisplayManager = DisplayManager(),
         wallpaperStorage: WallpaperStorage = WallpaperStorage(),
-        defaults: UserDefaults = .standard
+        defaults: UserDefaults = .standard,
+        showSession: @escaping (WallpaperDisplaySession) -> Void = { $0.show() }
     ) {
+        self.showSession = showSession
         self.displayManager = displayManager
         self.wallpaperStorage = wallpaperStorage
 
         self.defaults = defaults
+        pausedApps = defaults.dictionary(forKey: "pausedApps") as? [String: String] ?? [:]
+        respectReduceMotion = defaults.object(forKey: "respectReduceMotion") as? Bool ?? true
+        showClock = defaults.bool(forKey: "desktopClock")
         profiles = defaults.data(forKey: Self.profilesKey)
             .flatMap { try? JSONDecoder().decode(PerformanceProfiles.self, from: $0) }
             ?? PerformanceProfiles()
@@ -317,6 +328,7 @@ final class WallpaperEngine: ObservableObject {
         }
 
         displaySessions[displayID]?.apply(.paused)
+        onPolicyChange?()
 
         Logger.engine.info(
             "Paused wallpaper on display \(displayID.rawValue, privacy: .public)"
@@ -333,6 +345,7 @@ final class WallpaperEngine: ObservableObject {
         }
 
         displaySessions[displayID]?.apply(policy(for: displayID))
+        onPolicyChange?()
 
         Logger.engine.info(
             "Resumed wallpaper on display \(displayID.rawValue, privacy: .public)"
@@ -355,6 +368,29 @@ final class WallpaperEngine: ObservableObject {
             profiles.overrides[key]?.pauseInLowPowerMode = enabled
         }
         saveProfiles()
+    }
+
+    func setPausedApp(_ id: String, name: String?) {
+        pausedApps[id] = name
+        defaults.set(pausedApps, forKey: "pausedApps")
+        refreshPlayback()
+    }
+
+    func setRespectReduceMotion(_ value: Bool) {
+        respectReduceMotion = value
+        defaults.set(value, forKey: "respectReduceMotion")
+        refreshPlayback()
+    }
+
+    private var clockVisible: Bool {
+        let system = systemMonitor.state
+        return showClock && !system.systemAsleep && !system.screensAsleep && !system.sessionInactive
+    }
+
+    func setShowClock(_ value: Bool) {
+        showClock = value
+        defaults.set(value, forKey: "desktopClock")
+        for session in displaySessions.values { session.setClockVisible(clockVisible) }
     }
 
     private func saveProfiles() {
@@ -381,6 +417,7 @@ final class WallpaperEngine: ObservableObject {
         let connected = covered.intersection(displays.map(\.id)).intersection(wallpaperAssignments.keys)
         let changed = fullscreenDisplays.symmetricDifference(connected)
         fullscreenDisplays = connected
+        if !changed.isEmpty { onPolicyChange?() }
         for id in changed {
             displaySessions[id]?.apply(policy(for: id))
         }
@@ -390,16 +427,20 @@ final class WallpaperEngine: ObservableObject {
         PerformancePolicy.evaluate(system: systemMonitor.state, profile: profiles.profile(for: display),
                                    globalPlaybackEnabled: enabled ?? (state == .running),
                                    displayPaused: pausedDisplayIDs.contains(display),
-                                   fullscreenCovered: fullscreenDisplays.contains(display))
+                                   fullscreenCovered: fullscreenDisplays.contains(display),
+                                   pauseForApp: systemMonitor.state.frontmostApp.flatMap { pausedApps[$0] } != nil,
+                                   respectReduceMotion: respectReduceMotion)
     }
 
     private func refreshPlayback() {
         let preview = PerformancePolicy.evaluate(
             system: systemMonitor.state, profile: PerformanceProfile(frameRate: .fps30),
-            globalPlaybackEnabled: true, displayPaused: false
+            globalPlaybackEnabled: true, displayPaused: false, respectReduceMotion: respectReduceMotion
         )
+        onPolicyChange?()
         if previewPolicy != preview { previewPolicy = preview }
         for (display, session) in displaySessions {
+            session.setClockVisible(clockVisible)
             session.apply(policy(for: display))
         }
     }
@@ -515,6 +556,7 @@ final class WallpaperEngine: ObservableObject {
         let session = try WallpaperDisplaySession(
             display: display, screen: screen, source: source, scalingMode: wallpaper.scalingMode
         )
+        session.setClockVisible(clockVisible)
         session.onFailure = { [weak self, weak session] message in
             guard let self, let session, self.displaySessions[display.id] === session else { return }
             self.recordFailure(message, display: display, keepFallback: source == .bundledWebDemo)
@@ -523,6 +565,25 @@ final class WallpaperEngine: ObservableObject {
         if wallpaper.type == .video { session.setVideoAppearance(wallpaper.videoAppearance) }
         if wallpaper.type == .aurora { session.setAuroraSettings(wallpaper.auroraSettings) }
         return session
+    }
+
+    func install(_ wallpaper: Wallpaper, assignment: WallpaperDisplayAssignment, on display: DisplayDescriptor,
+                 persist: () throws -> Void) throws {
+        let item = assignment.applyingAppearance(to: wallpaper)
+        let session = try preparedSession(item, for: display)
+        do { try persist() } catch { session.stop(); throw error }
+        let id = display.id
+        wallpaperAssignments[id] = item
+        if state == .stopped { state = .running }
+        present(session, on: id, viewport: nil, enabled: state == .running)
+    }
+
+    private func present(_ session: WallpaperDisplaySession, on id: DisplayID, viewport: CGRect?, enabled: Bool) {
+        displaySessions.updateValue(session, forKey: id)?.stop()
+        playbackErrors[id] = nil
+        session.setViewport(viewport)
+        showSession(session)
+        session.apply(policy(for: id, enabled: enabled))
     }
 
     /// Prepare windows offscreen. A constructor or persistence failure leaves the visible layout intact.
@@ -543,11 +604,7 @@ final class WallpaperEngine: ObservableObject {
         wallpaperAssignments = items
         if state == .stopped && !items.isEmpty { state = .running }
         for (id, session) in prepared {
-            displaySessions.updateValue(session, forKey: id)?.stop()
-            playbackErrors[id] = nil
-            session.setViewport(frames[id])
-            session.show()
-            session.apply(policy(for: id, enabled: state == .running))
+            present(session, on: id, viewport: frames[id], enabled: state == .running)
         }
         setViewports(frames)
         if items.isEmpty { stop() }
@@ -561,11 +618,7 @@ final class WallpaperEngine: ObservableObject {
 
         do {
             let session = try preparedSession(wallpaper, for: display)
-            displaySessions[display.id] = session
-            playbackErrors[display.id] = nil
-            session.setViewport(viewports[display.id])
-            session.show()
-            session.apply(policy(for: display.id, enabled: globalPlaybackEnabled))
+            present(session, on: display.id, viewport: viewports[display.id], enabled: globalPlaybackEnabled)
 
             Logger.engine.info(
                 """

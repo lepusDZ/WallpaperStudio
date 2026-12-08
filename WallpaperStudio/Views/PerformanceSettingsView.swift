@@ -12,35 +12,42 @@ struct PerformanceSettingsView: View {
 
     var body: some View {
         Form {
-            Toggle("Open at login", isOn: Binding(get: { loginItem.isEnabled }, set: loginItem.setEnabled))
-                .disabled(!loginItem.canToggle)
-            if let message = loginItem.statusMessage {
-                Text(message).font(.callout).foregroundStyle(.secondary)
+            Section("Desktop") {
+                Toggle("Show clock and date", isOn: Binding(get: { engine.showClock }, set: engine.setShowClock))
             }
-            if let failure = loginItem.failure {
-                Label(failure, systemImage: "exclamationmark.triangle").font(.callout)
-            }
-            if loginItem.status == .requiresApproval || loginItem.failure != nil {
-                HStack {
-                    Button("Open Login Items…") { SMAppService.openSystemSettingsLoginItems() }
-                    if loginItem.status == .requiresApproval {
-                        Button("Remove Request") { loginItem.setEnabled(false) }
+            Section("General") {
+                Toggle("Open at login", isOn: Binding(get: { loginItem.isEnabled }, set: loginItem.setEnabled))
+                    .disabled(!loginItem.canToggle)
+                if let message = loginItem.statusMessage {
+                    Text(message).font(.callout).foregroundStyle(.secondary)
+                }
+                if let failure = loginItem.failure {
+                    Label(failure, systemImage: "exclamationmark.triangle").font(.callout)
+                }
+                if loginItem.status == .requiresApproval || loginItem.failure != nil {
+                    HStack {
+                        Button("Open Login Items…") { SMAppService.openSystemSettingsLoginItems() }
+                        if loginItem.status == .requiresApproval {
+                            Button("Remove Request") { loginItem.setEnabled(false) }
+                        }
                     }
                 }
             }
-
-            Toggle("Pause wallpapers in Low Power Mode", isOn: Binding {
-                engine.profiles.global.pauseInLowPowerMode
-            } set: { enabled in
-                engine.setLowPowerPreference(enabled)
-            })
+            Section("Playback") {
+                Toggle("Follow Reduce Motion", isOn: Binding(get: { engine.respectReduceMotion }, set: engine.setRespectReduceMotion))
+                Toggle("Pause wallpapers in Low Power Mode", isOn: Binding {
+                    engine.profiles.global.pauseInLowPowerMode
+                } set: { enabled in
+                    engine.setLowPowerPreference(enabled)
+                })
+            }
+            PlaybackAppRules(engine: engine)
         }
         .onAppear { loginItem.refresh() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             loginItem.refresh()
         }
         .formStyle(.grouped)
-        .frame(width: 360)
-        .fixedSize(horizontal: false, vertical: true)
+        .frame(width: 445, height: 450)
     }
 }

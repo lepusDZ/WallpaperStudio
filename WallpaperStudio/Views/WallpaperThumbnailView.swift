@@ -58,14 +58,8 @@ struct WallpaperThumbnailView: View {
         if let thumbnailURL {
             FileThumbnail(thumbnailURL: thumbnailURL)
         } else {
-            // Gallery cells never create a GPU render loop.
-            LinearGradient(colors: [
-                Color(red: 0.03, green: 0.06, blue: 0.16),
-                settings.violet.color.opacity(min(1, settings.intensity)),
-                settings.teal.color.opacity(min(1, settings.intensity)),
-                Color(red: 0.08, green: 0.04, blue: 0.19)
-            ], startPoint: .topLeading, endPoint: .bottomTrailing)
-            .aspectRatio(16.0 / 9, contentMode: .fit)
+            AuroraCoverView(settings: settings)
+                .aspectRatio(16.0 / 9, contentMode: .fit)
             .accessibilityHidden(true)
         }
     }

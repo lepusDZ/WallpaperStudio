@@ -4,6 +4,8 @@ import SwiftUI
 struct MenuBarControlView: View {
     @ObservedObject var engine: WallpaperEngine
     @ObservedObject var library: WallpaperLibrary
+    @ObservedObject var rotation: WallpaperRotationController
+    @State private var rotationError: String?
     let onClone: (UUID) -> Void
     let onApply: (UUID, DisplayID) -> Void
     let onClearWallpaper: (DisplayID) -> Void
@@ -29,6 +31,20 @@ struct MenuBarControlView: View {
                     Label(display.name, systemImage: "display").foregroundStyle(.secondary)
                 }
                 currentWallpaper
+                if case .display(let id) = target,
+                   library.assignments.contains(where: { $0.displayIdentity.persistentID == id.rawValue && $0.rotation != nil }) {
+                    HStack {
+                        if let date = rotation.nextChange[id] {
+                            Text("Next at \(date, format: .dateTime.hour().minute())").font(.caption)
+                        } else { Text("Rotation paused").font(.caption) }
+                        Spacer()
+                        Button("Next Wallpaper", systemImage: "forward.end") {
+                            do { try rotation.advance(id); rotationError = nil }
+                            catch { rotationError = error.localizedDescription }
+                        }.disabled(rotation.nextChange[id] == nil)
+                    }
+                    if let message = rotationError ?? rotation.issues[id] { Text(message).font(.callout) }
+                }
                 Divider()
                 Text("Quick Wallpapers").font(.subheadline.weight(.semibold))
                 let choices = library.state.quickChoices(excluding: library.missingAssetIDs)
@@ -66,6 +82,7 @@ struct MenuBarControlView: View {
                 target = WallpaperDisplayTarget.soleDisplay(in: ids)
             }
         }
+        .onChange(of: target) { _, _ in rotationError = nil }
         .environment(\.thumbnailRevision, library.thumbnailRevision)
     }
 

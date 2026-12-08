@@ -29,6 +29,13 @@ final class SystemStateMonitor {
         observe(NSWorkspace.sessionDidBecomeActiveNotification, in: workspace) { $0.state.sessionInactive = false }
         observe(.NSProcessInfoPowerStateDidChange, in: .default) { $0.refreshPower() }
 
+        observe(NSWorkspace.didActivateApplicationNotification, in: workspace) { $0.refreshFrontmostApp() }
+        observe(NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, in: workspace) { $0.refreshMotion() }
+        observe(ProcessInfo.thermalStateDidChangeNotification, in: .default) { $0.refreshThermal() }
+        refreshFrontmostApp()
+        refreshMotion()
+        refreshThermal()
+
         // The callback is scheduled exclusively on the main run loop.
         powerSource = IOPSNotificationCreateRunLoopSource({ context in
             guard let context else { return }
@@ -69,6 +76,22 @@ final class SystemStateMonitor {
             }
         }
         observers.append((center, token))
+    }
+
+    private func refreshFrontmostApp() {
+        state.frontmostApp = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+    }
+
+    private func refreshMotion() {
+        state.reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    }
+
+    private func refreshThermal() {
+        switch ProcessInfo.processInfo.thermalState {
+        case .serious: state.thermal = .serious
+        case .critical: state.thermal = .critical
+        default: state.thermal = .normal
+        }
     }
 
     private func refreshPower() {

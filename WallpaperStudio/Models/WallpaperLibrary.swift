@@ -50,6 +50,24 @@ final class WallpaperLibrary: ObservableObject {
         return item
     }
 
+    func createScene(title: String, author: String, tags: [String], settings: AuroraSettings) throws -> Wallpaper {
+        guard settings.isValid else { throw WallpaperLibraryError.invalidAuroraSettings }
+        let name = try Wallpaper.cleaned(title, limit: 160)
+        let author = author.trimmingCharacters(in: .whitespacesAndNewlines)
+        let credit = author.isEmpty ? "Local creator" : try Wallpaper.cleaned(author, limit: 160)
+        let tags = try Wallpaper.cleanedTags(tags)
+        let now = Date()
+        var item = Wallpaper(id: UUID(), title: name, assetRelativePath: "", originalFilename: "",
+                             originalFileExtension: "", type: .aurora, createdAt: now, updatedAt: now)
+        let manifest = WallpaperPackage(schemaVersion: settings.packageSchema, id: item.authoredSceneID, revision: 1,
+                                       title: name, author: credit, type: "aurora", entrypoint: "", preview: "",
+                                       tags: tags, minimumAppVersion: "0.1.0", aurora: settings)
+        item.scenePackage = manifest
+        item.applyPackageMetadata(manifest, replacing: nil)
+        try add(item)
+        return item
+    }
+
     func add(_ wallpaper: Wallpaper) throws {
         guard self.wallpaper(withID: wallpaper.id) == nil else { throw WallpaperLibraryError.duplicateWallpaperID }
         var next = state
@@ -103,7 +121,7 @@ final class WallpaperLibrary: ObservableObject {
     func assign(wallpaperID: UUID, to display: DisplayDescriptor) throws {
         guard wallpaper(withID: wallpaperID) != nil else { throw WallpaperLibraryError.wallpaperNotFound }
         if assignments.contains(where: {
-            $0.wallpaperID == wallpaperID && $0.span == nil && $0.displayIdentity == DisplayIdentity(display: display)
+            $0.wallpaperID == wallpaperID && $0.rotation == nil && $0.span == nil && $0.displayIdentity == DisplayIdentity(display: display)
         }) { return }
         var next = state
         next.assignments.removeAll { $0.displayIdentity.persistentID == display.id.rawValue }

@@ -1,3 +1,4 @@
+import SwiftUI
 import AppKit
 
 @MainActor
@@ -58,6 +59,7 @@ class WallpaperSurface: NSView {
     private var renderer: (any WallpaperRenderer)?
     private var policy: PerformancePolicy = .paused
     private var stopped = false
+    private var clock: NSHostingView<DesktopClock>?
 
     init(frame: CGRect, role: Role) {
         self.role = role
@@ -82,7 +84,7 @@ class WallpaperSurface: NSView {
         let content = next.view
         content.frame = bounds
         content.autoresizingMask = [.width, .height]
-        addSubview(content)
+        addSubview(content, positioned: .below, relativeTo: clock)
         next.apply(policy)
     }
 
@@ -90,6 +92,23 @@ class WallpaperSurface: NSView {
         guard !stopped, next != policy else { return }
         policy = next
         renderer?.apply(next)
+    }
+
+    func setClockVisible(_ visible: Bool) {
+        guard role == .desktop, !stopped else { return }
+        if !visible {
+            clock?.removeFromSuperview()
+            clock = nil
+        } else if clock == nil {
+            let overlay = NSHostingView(rootView: DesktopClock())
+            overlay.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(overlay)
+            NSLayoutConstraint.activate([
+                overlay.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 40),
+                overlay.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -64)
+            ])
+            clock = overlay
+        }
     }
 
     func setScalingMode(_ mode: WallpaperScalingMode) {
@@ -128,6 +147,7 @@ class WallpaperSurface: NSView {
 
     func stop() {
         guard !stopped else { return }
+        setClockVisible(false)
         stopped = true
         onFailure = nil
         detach()
